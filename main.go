@@ -208,6 +208,7 @@ type daemon struct {
 
 	mu    sync.Mutex
 	conns map[net.Conn]struct{}
+	uis   map[net.Conn]bool // conns that are UI windows, not launcher probes
 
 	notifMu  sync.Mutex
 	notified map[string]string
@@ -360,6 +361,14 @@ func shortRev(s string) string {
 		return s[:7]
 	}
 	return s
+}
+
+// markUILocked needs d.mu held.
+func (d *daemon) markUILocked(c net.Conn) {
+	if d.uis == nil {
+		d.uis = map[net.Conn]bool{}
+	}
+	d.uis[c] = true
 }
 
 func (d *daemon) broadcast(v any) {
@@ -663,6 +672,7 @@ type command struct {
 	End     string `json:"end"`
 	Meet    bool   `json:"meet"`
 	Forward string `json:"forward"`
+	UI      bool   `json:"ui"` // summonui from a starting UI window
 }
 
 func (d *daemon) serve(conn net.Conn) {
@@ -672,6 +682,7 @@ func (d *daemon) serve(conn net.Conn) {
 	defer func() {
 		d.mu.Lock()
 		delete(d.conns, conn)
+		delete(d.uis, conn)
 		d.mu.Unlock()
 		conn.Close()
 	}()
@@ -702,17 +713,31 @@ func (d *daemon) serve(conn net.Conn) {
 			continue
 		}
 		debuglog.IPC("cmd type=%s account=%s folder=%s id=%s", cmd.Type, cmd.Account, cmd.Folder, cmd.ID)
+		// every UI requests folders on each (re)connect; probes never do
+		if cmd.Type == "folders" {
+			d.mu.Lock()
+			d.markUILocked(conn)
+			d.mu.Unlock()
+		}
 		switch cmd.Type {
 		case "ping":
 			d.sendTo(conn, map[string]any{"type": "pong"})
 		case "summonui":
 			// launch script pokes this; a hidden UI remaps itself. Ack with
-			// how many OTHER clients heard the summon — zero means every
+			// how many OTHER UI windows heard the summon — zero means every
 			// "running" UI is a zombie (alive but disconnected) and the
 			// launcher must reap and cold-start instead of trusting the poke.
+			// A starting UI sends ui:true and quits when another UI answers.
 			d.broadcast(map[string]any{"type": "summon"})
 			d.mu.Lock()
-			n := len(d.conns) - 1
+			n := len(d.uis)
+			if d.uis[conn] {
+				n--
+			}
+			// count+mark under one lock: of two UIs starting at once, exactly one stays
+			if cmd.UI {
+				d.markUILocked(conn)
+			}
 			d.mu.Unlock()
 			d.sendTo(conn, map[string]any{"type": "summonack", "clients": n})
 		case "dismissui":

@@ -215,6 +215,7 @@ Singleton {
     signal toast(string text)
     signal summonRequested()
     signal dismissRequested()
+    property bool _announced: false
     signal contactsResult(var items, string query)
     function queryContacts(q) { send({ type: "contacts", account: currentAccount, query: q }) }
 
@@ -1305,6 +1306,9 @@ Singleton {
             summonRequested()
         } else if (e.type === "dismiss") {
             dismissRequested()
+        } else if (e.type === "summonack") {
+            // our startup summon reached another UI window: it took over (#27)
+            if (e.clients > 0) Qt.quit()
         } else if (e.type === "toast") {
             // merged view: a provider failing (bad host, dead auth) toasts per
             // account — mark it and keep whatever else arrived, and stop waiting
@@ -1357,6 +1361,13 @@ Singleton {
             onConnectionStateChanged: {
                 if (!connected) return
                 backend.lastRecv = Date.now()
+                // first connect only: re-show an already running UI instead of
+                // becoming a second one; a reconnect must not re-show hidden UIs.
+                // Direct write: this fires inside createObject, before backend.sock is set
+                if (!backend._announced) {
+                    backend._announced = true
+                    write(JSON.stringify({ type: "summonui", ui: true }) + "\n")
+                }
                 // daemon re-sends workspaces on connect; refresh the open view too
                 if (backend.unified) backend.selectUnified()
                 else if (backend.threadsView) backend.selectThreads()

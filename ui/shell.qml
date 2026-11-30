@@ -685,6 +685,7 @@ FloatingWindow {
                     break
                 case Qt.Key_F: conv.startHints(); break
                 case Qt.Key_I: conv.cursorExit(); conv.focusReply(); break
+                case Qt.Key_A: conv.replyAll = !conv.replyAll; break
                 case Qt.Key_Escape:
                     if (conv.anchored) conv.dropAnchor()
                     else if (conv.showCursor) conv.showCursor = false

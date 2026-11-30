@@ -1253,7 +1253,8 @@ func (d *daemon) handle(conn net.Conn, cmd command) {
 	case "threads":
 		// mail Threads = conversations I participate in: unread ones first
 		// (loud), then the 50 most recently-active threads containing my
-		// mail — across all folders, no time window
+		// mail — across all folders, no time window. Every provider's Search must
+		// understand these Gmail-style queries (imap translates them in search.go).
 		acct, _ := d.cfg.Account(cmd.Account)
 		me := strings.ToLower(acct.Email)
 		var unreadPg, minePg provider.Page

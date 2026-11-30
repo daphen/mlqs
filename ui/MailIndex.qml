@@ -58,6 +58,64 @@ Rectangle {
         function onCurrentFolderIdChanged() { list.currentIndex = 0; idx.visualEnd() }
     }
 
+    // declared before the header so Tab reaches its actions before the search field
+    Rectangle {
+        id: authBanner
+        objectName: "authBanner"
+        visible: Backend.authRequiredAccount !== ""
+        anchors { top: header.bottom; left: parent.left; right: parent.right
+                  leftMargin: 8; rightMargin: 14 }
+        height: visible ? 40 : 0
+        radius: 8
+        color: Theme.itemSelected
+        Keys.onEscapePressed: Backend.dismissReauth()
+        // a hidden button keeps key focus; hand it back to the shell's key router
+        onVisibleChanged: if (!visible && (signIn.activeFocus || dismiss.activeFocus)) idx.searchDone()
+
+        Text {
+            objectName: "authBannerText"
+            anchors { left: parent.left; leftMargin: 14; right: authActions.left; rightMargin: 10
+                      verticalCenter: parent.verticalCenter }
+            elide: Text.ElideRight
+            text: Backend.authWaiting ? "Waiting for sign-in — complete it in your browser…"
+                : (Backend.conversationError || "Your " + Backend.accountLabel(Backend.authRequiredAccount) + " session expired.")
+            color: Theme.fg; font.family: Theme.fontFamily; font.pixelSize: 12
+        }
+        component BannerButton: Button {
+            implicitHeight: 26
+            leftPadding: 8; rightPadding: 8
+            font.family: Theme.fontFamily; font.pixelSize: 12
+            Keys.onReturnPressed: clicked()
+            Keys.onEnterPressed: clicked()
+            contentItem: Text {
+                text: parent.text; font: parent.font; color: Theme.fg
+                horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter
+            }
+            background: Rectangle {
+                radius: 6; color: Theme.surface2
+                border.width: parent.visualFocus ? 1 : 0; border.color: Theme.fg_muted
+            }
+        }
+        Row {
+            id: authActions
+            anchors { right: parent.right; rightMargin: 10; verticalCenter: parent.verticalCenter }
+            spacing: 6
+            BannerButton {
+                id: signIn
+                objectName: "authSignIn"
+                text: Backend.authWaiting ? "Cancel" : "Sign in again"
+                onClicked: Backend.authWaiting ? Backend.dismissReauth() : Backend.startReauth()
+            }
+            BannerButton {
+                id: dismiss
+                objectName: "authDismiss"
+                visible: !Backend.authWaiting
+                text: "Dismiss"
+                onClicked: Backend.dismissReauth()
+            }
+        }
+    }
+
     // header: folder name + count, on the canvas (52px matches the sidebar's
     // account-tab band)
     Rectangle {
@@ -149,46 +207,6 @@ Rectangle {
         Connections {
             target: Backend
             function onSearchViewChanged() { if (!Backend.searchView) sInput.text = "" }
-        }
-    }
-
-    Rectangle {
-        id: authBanner
-        objectName: "authBanner"
-        visible: Backend.authRequiredAccount !== ""
-        anchors { top: header.bottom; left: parent.left; right: parent.right
-                  leftMargin: 8; rightMargin: 14 }
-        height: visible ? 40 : 0
-        radius: 8
-        color: Theme.itemSelected
-
-        Text {
-            objectName: "authBannerText"
-            anchors { left: parent.left; leftMargin: 14; verticalCenter: parent.verticalCenter }
-            text: Backend.authWaiting ? "Waiting for sign-in — complete it in your browser…"
-                : (Backend.conversationError || "Your " + Backend.accountLabel(Backend.authRequiredAccount) + " session expired.")
-            color: Theme.fg; font.family: Theme.fontFamily; font.pixelSize: 12
-        }
-        Row {
-            anchors { right: parent.right; rightMargin: 10; verticalCenter: parent.verticalCenter }
-            spacing: 6
-            Repeater {
-                model: Backend.authWaiting ? ["Cancel"] : ["Sign in again", "Dismiss"]
-                Rectangle {
-                    required property string modelData
-                    width: label.implicitWidth + 16; height: 26; radius: 6
-                    color: Theme.surface2
-                    Text {
-                        id: label
-                        anchors.centerIn: parent
-                        text: parent.modelData
-                        color: Theme.fg; font.family: Theme.fontFamily; font.pixelSize: 12
-                    }
-                    TapHandler {
-                        onTapped: parent.modelData === "Sign in again" ? Backend.startReauth() : Backend.dismissReauth()
-                    }
-                }
-            }
         }
     }
 

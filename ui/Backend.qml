@@ -429,7 +429,9 @@ Singleton {
 
     function _listFailed(account, operation) {
         const expected = threadsView ? "threads" : (searchView ? "search" : (filteredView ? "filtered" : "conversations"))
-        if (operation !== expected || !account) return false
+        // without a folder list the account's inbox is never requested, so its list failed too
+        const noFolders = operation === "folders" && foldersByAccount[account] === undefined
+        if ((operation !== expected && !noFolders) || !account) return false
         if (merged) {
             const errors = Object.assign({}, acctError); errors[account] = true; acctError = errors
             const paging = Object.assign({}, _pagingAccounts); delete paging[account]; _pagingAccounts = paging
@@ -589,7 +591,11 @@ Singleton {
         const id = authRequiredConversation
         authRequiredAccount = ""
         authRequiredConversation = ""
-        if (id === "") { refresh(); return }
+        if (id === "") {
+            if (foldersByAccount[account] === undefined) send({ type: "folders", account: account })
+            refresh()
+            return
+        }
         openConvId = id
         openConvAccount = account
         conversationError = ""

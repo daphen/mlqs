@@ -589,7 +589,7 @@ Singleton {
         const id = authRequiredConversation
         authRequiredAccount = ""
         authRequiredConversation = ""
-        if (id === "") return
+        if (id === "") { refresh(); return }
         openConvId = id
         openConvAccount = account
         conversationError = ""
@@ -1190,7 +1190,11 @@ Singleton {
                 authRequiredConversation = e.id
                 conversationError = "Your " + accountLabel(e.account) + " session expired."
             } else if (_listFailed(e.account, e.operation)) {
-                toast("Your " + accountLabel(e.account) + " session expired.")
+                if (openConvId === "" && authRequiredAccount === "") {
+                    authRequiredAccount = e.account
+                    authRequiredConversation = ""
+                    conversationError = ""
+                } else toast("Your " + accountLabel(e.account) + " session expired.")
             }
         } else if (e.type === "convUpdated") {
             if (!e.conv) return

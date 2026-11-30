@@ -152,10 +152,50 @@ Rectangle {
         }
     }
 
+    Rectangle {
+        id: authBanner
+        objectName: "authBanner"
+        visible: Backend.authRequiredAccount !== ""
+        anchors { top: header.bottom; left: parent.left; right: parent.right
+                  leftMargin: 8; rightMargin: 14 }
+        height: visible ? 40 : 0
+        radius: 8
+        color: Theme.itemSelected
+
+        Text {
+            objectName: "authBannerText"
+            anchors { left: parent.left; leftMargin: 14; verticalCenter: parent.verticalCenter }
+            text: Backend.authWaiting ? "Waiting for sign-in — complete it in your browser…"
+                : (Backend.conversationError || "Your " + Backend.accountLabel(Backend.authRequiredAccount) + " session expired.")
+            color: Theme.fg; font.family: Theme.fontFamily; font.pixelSize: 12
+        }
+        Row {
+            anchors { right: parent.right; rightMargin: 10; verticalCenter: parent.verticalCenter }
+            spacing: 6
+            Repeater {
+                model: Backend.authWaiting ? ["Cancel"] : ["Sign in again", "Dismiss"]
+                Rectangle {
+                    required property string modelData
+                    width: label.implicitWidth + 16; height: 26; radius: 6
+                    color: Theme.surface2
+                    Text {
+                        id: label
+                        anchors.centerIn: parent
+                        text: parent.modelData
+                        color: Theme.fg; font.family: Theme.fontFamily; font.pixelSize: 12
+                    }
+                    TapHandler {
+                        onTapped: parent.modelData === "Sign in again" ? Backend.startReauth() : Backend.dismissReauth()
+                    }
+                }
+            }
+        }
+    }
+
     TabBar {
         id: card
         objectName: "mailListSurface"
-        anchors { top: header.bottom; left: parent.left; right: parent.right; bottom: parent.bottom
+        anchors { top: authBanner.bottom; left: parent.left; right: parent.right; bottom: parent.bottom
                   topMargin: 6; leftMargin: 8; rightMargin: 14; bottomMargin: 14 }
     }
 

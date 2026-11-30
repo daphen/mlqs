@@ -12,6 +12,9 @@ printf '\nMlqsWindow MlqsWindow.qml\n' >> "$tmp/ui/qmldir"
 mkdir -m 700 "$tmp/runtime" "$tmp/home" "$tmp/bin"
 printf '#!/bin/sh\nexit 0\n' > "$tmp/bin/mlqs-daemon-ensure"
 chmod +x "$tmp/bin/mlqs-daemon-ensure"
+# never reach a real OAuth login: the first `mlqs auth` fails, later ones succeed
+printf '#!/bin/sh\necho "$@" >> "$0.log"\nsleep 1\n[ -e "$0.ok" ] && exit 0\ntouch "$0.ok"\nexit 1\n' > "$tmp/bin/mlqs"
+chmod +x "$tmp/bin/mlqs"
 imports="$HOME/.local/share/qml:$tmp/ui/vendor${QML_IMPORT_PATH:+:$QML_IMPORT_PATH}"
 if ! env -u WAYLAND_DISPLAY -u DISPLAY HOME="$tmp/home" XDG_RUNTIME_DIR="$tmp/runtime" \
     PATH="$tmp/bin:$PATH" QT_QPA_PLATFORM=offscreen \

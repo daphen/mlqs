@@ -417,8 +417,9 @@ Rectangle {
 
     Text {
         anchors.centerIn: parent
+        objectName: "emptyState"
         visible: list.count === 0 && !Backend.loadingConvs
-        text: "empty"
+        text: !Backend.searchView ? "empty" : Backend.searchFailed ? "search failed — ⌃r to retry" : "no matches"
         color: Theme.fg_muted; font.family: Theme.fontFamily; font.pixelSize: 13
     }
 }

@@ -432,6 +432,7 @@ Singleton {
         // without a folder list the account's inbox is never requested, so its list failed too
         const noFolders = operation === "folders" && foldersByAccount[account] === undefined
         if ((operation !== expected && !noFolders) || !account) return false
+        if (operation === "search") searchFailed = true
         if (merged) {
             const errors = Object.assign({}, acctError); errors[account] = true; acctError = errors
             const paging = Object.assign({}, _pagingAccounts); delete paging[account]; _pagingAccounts = paging
@@ -1006,6 +1007,12 @@ Singleton {
     property string searchQuery: ""
     property string _preSearchId: ""
     property string _preSearchName: ""
+    // Each run gets an id the daemon echoes back, so a slower earlier query (or one
+    // already left) can't overwrite the results or errors of the current one.
+    property int _searchSeq: 0
+    property string _searchId: ""
+    property bool searchFailed: false
+    function _staleSearch(e) { return e.operation === "search" && e.id !== _searchId }
 
     // Search follows the account scope, same fan-out as Threads. It is a real view
     // (`__search`), not the empty id that also means "nothing loaded yet" — refresh
@@ -1018,9 +1025,10 @@ Singleton {
         openConvId = ""; messages = []
         convsModel.clear(); nextCursor = ""; pendingCursor = ""
         _convsByAccount = {}
-        loadingConvs = true
+        _searchId = String(++_searchSeq); searchFailed = false
         const accts = accountFilter === "" ? workspaces.map(w => w.id) : [accountFilter]
-        for (const a of accts) send({ type: "search", account: a, query: q })
+        for (const a of accts) send({ type: "search", account: a, query: q, id: _searchId })
+        loadingConvs = !_mergedResultsComplete()
     }
 
     // Leave the search entirely — results gone, previous view restored. A search
@@ -1028,7 +1036,7 @@ Singleton {
     function exitSearch() {
         if (!searchView) return
         const id = _preSearchId, name = _preSearchName
-        searchQuery = ""; _preSearchId = ""; _preSearchName = ""
+        searchQuery = ""; _preSearchId = ""; _preSearchName = ""; _searchId = ""
         if (id === "" || id === "__all") { selectUnified(); return }
         if (id === "__calendar") { selectCalendar(); return }
         selectFolder(id, name)
@@ -1117,12 +1125,9 @@ Singleton {
                 if (inbox) _loadFolder(inbox.id, inbox.name)
             }
         } else if (e.type === "conversations") {
-            if (searchView && (e.folder || "") === "") {
-                // one frame per account in scope; same keyed merge as Threads.
-                // The daemon tags search results with an EMPTY folder (main.go's
-                // "search" case) — the only frame that has one, since a folder fetch
-                // is never issued without an id. The empty view id it used to imply
-                // is what `__search` replaced.
+            if (e.query !== undefined) {
+                // one frame per account in scope; same keyed merge as Threads
+                if (!searchView || e.id !== _searchId) return
                 const sacct = e.account || ""
                 if (sacct === "") return
                 const sm = Object.assign({}, _convsByAccount)
@@ -1189,6 +1194,7 @@ Singleton {
                 }
             }
         } else if (e.type === "authRequired") {
+            if (_staleSearch(e)) return
             if (e.operation === "conversation" && e.id === openConvId
                     && e.account === (openConvAccount || currentAccount)) {
                 conversationLoading = false
@@ -1322,6 +1328,7 @@ Singleton {
         } else if (e.type === "toast") {
             // merged view: a provider failing (bad host, dead auth) toasts per
             // account — mark it and keep whatever else arrived, and stop waiting
+            if (_staleSearch(e)) return
             _listFailed(e.account, e.operation)
             if ((e.text || "").indexOf("mlqs send") === 0)
                 messages = messages.map(m => m.sending ? Object.assign({}, m, { sending: false, failed: true }) : m)

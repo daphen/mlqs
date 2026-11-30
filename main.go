@@ -206,9 +206,10 @@ type daemon struct {
 	calMu       sync.Mutex
 	calNotified map[string]bool // event occurrence keys already reminded
 
-	mu    sync.Mutex
-	conns map[net.Conn]struct{}
-	uis   map[net.Conn]bool // conns that are UI windows, not launcher probes
+	mu       sync.Mutex
+	conns    map[net.Conn]struct{}
+	uis      map[net.Conn]bool // conns that are UI windows, not launcher probes
+	searches map[searchKey]*context.CancelFunc
 
 	notifMu  sync.Mutex
 	notified map[string]string
@@ -314,7 +315,37 @@ func (d *daemon) commandFailed(conn net.Conn, cmd command, err error) {
 		return
 	}
 	d.sendTo(conn, map[string]any{"type": "toast", "account": cmd.Account, "operation": cmd.Type,
-		"text": fmt.Sprintf("mlqs %s: %v", cmd.Type, err)})
+		"id": cmd.ID, "text": fmt.Sprintf("mlqs %s: %v", cmd.Type, err)})
+}
+
+type searchKey struct {
+	conn    net.Conn
+	account string
+}
+
+// startSearch cancels the window's previous search of this account, so a
+// superseded query stops spending provider quota. Called from the socket
+// reader, so registration order is command order.
+func (d *daemon) startSearch(conn net.Conn, account string) (context.Context, func()) {
+	ctx, cancel := context.WithCancel(context.Background())
+	k := searchKey{conn, account}
+	d.mu.Lock()
+	if d.searches == nil {
+		d.searches = map[searchKey]*context.CancelFunc{}
+	}
+	if old := d.searches[k]; old != nil {
+		(*old)()
+	}
+	d.searches[k] = &cancel
+	d.mu.Unlock()
+	return ctx, func() {
+		d.mu.Lock()
+		if d.searches[k] == &cancel {
+			delete(d.searches, k)
+		}
+		d.mu.Unlock()
+		cancel()
+	}
 }
 
 func (d *daemon) scheduleFolderRefresh(account string) {
@@ -673,6 +704,9 @@ type command struct {
 	Meet    bool   `json:"meet"`
 	Forward string `json:"forward"`
 	UI      bool   `json:"ui"` // summonui from a starting UI window
+
+	searchCtx  context.Context
+	searchDone func()
 }
 
 func (d *daemon) serve(conn net.Conn) {
@@ -683,6 +717,11 @@ func (d *daemon) serve(conn net.Conn) {
 		d.mu.Lock()
 		delete(d.conns, conn)
 		delete(d.uis, conn)
+		for k, cancel := range d.searches {
+			if k.conn == conn {
+				(*cancel)()
+			}
+		}
 		d.mu.Unlock()
 		conn.Close()
 	}()
@@ -850,6 +889,9 @@ func (d *daemon) serve(conn net.Conn) {
 			d.enqueueRead(conn, cmd)
 		case "folders", "conversations", "conversation", "openhtml", "openatt", "search", "threads", "contacts", "star", "archive", "unarchive", "trash", "untrash", "send",
 			"agenda", "rsvp", "rsvpmail", "createevent", "calendars", "summarize":
+			if cmd.Type == "search" {
+				cmd.searchCtx, cmd.searchDone = d.startSearch(conn, cmd.Account)
+			}
 			go d.handle(conn, cmd)
 		default:
 			d.sendTo(conn, map[string]any{"type": "toast",
@@ -1006,13 +1048,18 @@ func addrName(a provider.Address) string {
 // handle proxies provider calls per command. Live API reads for now; the
 // cache-backed render path replaces the read side once the sync loop lands.
 func (d *daemon) handle(conn net.Conn, cmd command) {
+	base := context.Background()
+	if cmd.searchCtx != nil {
+		base = cmd.searchCtx
+		defer cmd.searchDone()
+	}
 	p := d.providers[cmd.Account]
 	if p == nil {
-		d.sendTo(conn, map[string]any{"type": "toast",
+		d.sendTo(conn, map[string]any{"type": "toast", "account": cmd.Account, "operation": cmd.Type, "id": cmd.ID,
 			"text": fmt.Sprintf("mlqs: account %q not authorized (run: mlqs auth %s)", cmd.Account, cmd.Account)})
 		return
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	ctx, cancel := context.WithTimeout(base, 60*time.Second)
 	defer cancel()
 
 	fail := func(err error) { d.commandFailed(conn, cmd, err) }
@@ -1373,12 +1420,15 @@ func (d *daemon) handle(conn net.Conn, cmd command) {
 			"query": cmd.Query, "items": items})
 	case "search":
 		pg, err := p.Search(ctx, cmd.Query, 50)
+		if errors.Is(ctx.Err(), context.Canceled) {
+			return // superseded or its window closed: nobody is waiting
+		}
 		if err != nil {
 			fail(err)
 			return
 		}
-		d.sendTo(conn, map[string]any{"type": "conversations", "account": cmd.Account,
-			"folder": "", "items": pg.Conversations, "next": pg.NextCursor})
+		d.sendTo(conn, map[string]any{"type": "conversations", "account": cmd.Account, "id": cmd.ID,
+			"query": cmd.Query, "folder": "", "items": pg.Conversations, "next": pg.NextCursor})
 	case "star":
 		if err := p.Star(ctx, cmd.ID, cmd.Text != "false"); err != nil {
 			fail(err)

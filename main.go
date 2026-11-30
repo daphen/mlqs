@@ -1200,7 +1200,7 @@ func (d *daemon) handle(conn net.Conn, cmd command) {
 				html = imgcache.RewriteRemote(ctx, html)
 				html = rewriteCids(ctx, p, m, html)
 			}
-			rich := sanitize.Rich(html, m.BodyText)
+			rich := sanitize.Rich(html, m.BodyText, m.Subject)
 			atts := append([]provider.Attachment(nil), m.Attachments...)
 			for i := range atts {
 				if atts[i].ContentID == "" {

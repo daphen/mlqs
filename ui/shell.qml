@@ -34,7 +34,10 @@ FloatingWindow {
     Connections {
         target: win.contentItem.Window.window
         function onActiveChanged() {
-            if (!target.active && win.visible) win.hideWarm()
+            // unsent work keeps the window mapped: focus-or-launch helpers can't
+            // find a hidden window and would cold-start a fresh, empty UI (#27)
+            if (!target.active && win.visible && !composer.visible
+                    && !eventComposer.visible && !conv.replyDraft) win.hideWarm()
         }
     }
 

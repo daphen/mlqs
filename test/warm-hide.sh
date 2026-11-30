@@ -19,7 +19,7 @@ imports="$HOME/.local/share/qml:$tmp/ui/vendor${QML_IMPORT_PATH:+:$QML_IMPORT_PA
 if ! env -u WAYLAND_DISPLAY -u DISPLAY HOME="$tmp/home" XDG_RUNTIME_DIR="$tmp/runtime" \
     PATH="$tmp/bin:$PATH" QT_QPA_PLATFORM=offscreen \
     QML_IMPORT_PATH="$imports" QML2_IMPORT_PATH="$imports" \
-    timeout 12s dbus-run-session -- quickshell -p "$tmp/ui" > "$tmp/output.log" 2>&1; then
+    timeout ${MLQS_TEST_TIMEOUT:-12s} dbus-run-session -- quickshell -p "$tmp/ui" > "$tmp/output.log" 2>&1; then
     tail -30 "$tmp/output.log"
     exit 1
 fi

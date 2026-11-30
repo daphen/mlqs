@@ -222,6 +222,8 @@ Rectangle {
         anchors { fill: card; topMargin: card.padding - 3; bottomMargin: card.padding - 3 }
         model: Backend.convs
         clip: true
+        // rows are heavy (TabFace, icon effects); rebuilding each one that scrolls in was the scroll/j-k stall
+        reuseItems: true
         boundsBehavior: Flickable.StopAtBounds
         highlightMoveDuration: 60
         preferredHighlightBegin: 80
@@ -263,7 +265,12 @@ Rectangle {
                 selected: row.sel
                 cursor: row.cursor && idx.active
                 hovered: rowHover.hovered
+                // overrides TabFace's fade: a recycled row must not fade from the row it last showed
+                Behavior on color { enabled: !row.pooled; ColorAnimation { duration: 140 } }
             }
+            property bool pooled: false
+            ListView.onPooled: pooled = true
+            ListView.onReused: pooled = false
             HoverHandler { id: rowHover; cursorShape: Qt.PointingHandCursor }
 
             // gutter: rel numbers stay put in visual mode — the range is readable as counts

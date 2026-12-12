@@ -30,4 +30,9 @@ QtObject {
     readonly property var curveEmphasized: [0.26, 0.08, 0.25, 1.0, 1.0, 1.0]  // primary decel
     readonly property var curveDecel: [0.165, 0.84, 0.44, 1.0, 1.0, 1.0]      // strong ease-out
     readonly property var curveOvershoot: [0.34, 1.56, 0.64, 1.0, 1.0, 1.0]   // back-out spring
+
+    // Things that move: NumberAnimation { duration: Motion.move; easing.type: Motion.easeMove }.
+    // Not SpringAnimation: it steps in fixed 16 ms ticks, so it caps at 60 fps on a 120 Hz screen.
+    readonly property int move: 300
+    readonly property int easeMove: Easing.OutQuart
 }

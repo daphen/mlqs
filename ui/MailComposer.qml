@@ -14,7 +14,7 @@ Rectangle {
     height: Math.min(parent.height - 100, 640)
     radius: Theme.radiusCard
     color: "transparent"
-    Sheet { anchors.fill: parent; radius: comp.radius; z: -1 }
+    RaisedSheet { anchors.fill: parent; radius: comp.radius; z: -1 }
 
     property int sel: 0   // 0 to · 1 cc · 2 subject · 3 body
     // The sending identity, shown in the From row and cycled with ⌃f. Always set

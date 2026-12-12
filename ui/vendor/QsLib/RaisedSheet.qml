@@ -1,5 +1,4 @@
 import QtQuick
-import QsLib
 
 // Cockpit's raised, bevelled sheet (chin, cards, pickers).
 Item {

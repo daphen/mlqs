@@ -13,7 +13,7 @@ Rectangle {
     height: 434
     radius: Theme.radiusCard
     color: "transparent"
-    Sheet { anchors.fill: parent; radius: comp.radius; z: -1 }
+    RaisedSheet { anchors.fill: parent; radius: comp.radius; z: -1 }
 
     property int sel: 0   // title · date · start · duration · attendees · location
     readonly property var fields: [titleField, dateField, startField, durField, attField, locField]

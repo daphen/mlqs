@@ -48,6 +48,7 @@ Singleton {
             "syntaxBoolean": "#2a618d",
             "syntaxType": "#2a618d",
             "syntaxFunction": "#e16511",
+            "syntaxOperator": "#243560",
             "diffAddedBg": "#DDF4FF",
             "diffRemovedBg": "#FFF1E5",
             "cursor":      "#FF570D",
@@ -76,7 +77,7 @@ Singleton {
             "fg":          "#EDEDED",
             "fg_secondary":"#C3C8C6",
             "fg_muted":    "#707B84",
-            "red":         "#FF7B72",
+            "red":         "#D9534F",
             "orange":      "#FF570D",
             "yellow":      "#ff8a31",
             "green":       "#97B5A6",
@@ -85,10 +86,11 @@ Singleton {
             "syntaxKeyword": "#97B5A6",
             "syntaxString": "#CCD5E4",
             "syntaxComment": "#707B84",
-            "syntaxNumber": "#FF7B72",
+            "syntaxNumber": "#D9534F",
             "syntaxBoolean": "#8A92A7",
             "syntaxType": "#8A9AA6",
             "syntaxFunction": "#CCD5E4",
+            "syntaxOperator": "#ff8a31",
             "diffAddedBg": "#2B3D30",
             "diffRemovedBg": "#3A2F25",
             "cursor":      "#FF570D",
@@ -133,6 +135,7 @@ Singleton {
     readonly property color syntaxBoolean:  palettes[mode].syntaxBoolean
     readonly property color syntaxType:     palettes[mode].syntaxType
     readonly property color syntaxFunction: palettes[mode].syntaxFunction
+    readonly property color syntaxOperator: palettes[mode].syntaxOperator
     readonly property color diffAddedBg:    palettes[mode].diffAddedBg
     readonly property color diffRemovedBg:  palettes[mode].diffRemovedBg
     readonly property color cursor:       palettes[mode].cursor
@@ -182,7 +185,7 @@ Singleton {
 
     readonly property var avatarColors: [
         "#FF570D", "#97B5A6", "#7DD3FC", "#8A92A7",
-        "#ff8a31", "#CCD5E4", "#FF7B72", "#8A9AA6"
+        "#ff8a31", "#CCD5E4", "#D9534F", "#8A9AA6"
     ]
 
     // Follow the system light/dark toggle (same file the bar watches).

@@ -86,8 +86,7 @@ Item {
                      modal.padV + modal.headerH + modal.gapT
                      + bodyCol.implicitHeight + modal.contentPad + modal.belowFlick))
             Behavior on height {
-                NumberAnimation { duration: 200; easing.type: Easing.BezierSpline
-                                  easing.bezierCurve: [0.165, 0.84, 0.44, 1.0, 1.0, 1.0] }
+                NumberAnimation { duration: Motion.move; easing.type: Motion.easeMove }
             }
             radius: Theme.radius
             color: modal.panelColor
@@ -116,6 +115,7 @@ Item {
                 flickableDirection: Flickable.VerticalFlick
                 boundsBehavior: Flickable.StopAtBounds
                 interactive: contentHeight > height
+                ScrollFeel { flick: flick }
                 Column { id: bodyCol; width: flick.width }
             }
 

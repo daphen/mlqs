@@ -2,17 +2,36 @@ module QsLib
 singleton Theme Theme.qml
 singleton Html Html.qml
 singleton Motion Motion.qml
+singleton AgentActivity AgentActivity.qml
+singleton OrbClock OrbClock.qml
 Icon Icon.qml
+PrimaryButton PrimaryButton.qml
+ButtonSurface ButtonSurface.qml
 KeyCap KeyCap.qml
 CapLabel CapLabel.qml
 FeedbackPill FeedbackPill.qml
+HoverTip HoverTip.qml
 Card Card.qml
 ContrastCard ContrastCard.qml
-TabBar TabBar.qml
-TabFace TabFace.qml
 ContrastSurface ContrastSurface.qml
+ExpandableContainer ExpandableContainer.qml
+Crossfade Crossfade.qml
 Dropdown Dropdown.qml
 ScrollFeel ScrollFeel.qml
 Modal Modal.qml
 ChangelogModal ChangelogModal.qml
 Spinner Spinner.qml
+ThinkingOrb ThinkingOrb.qml
+TabBar TabBar.qml
+TabFace TabFace.qml
+GradientFrame GradientFrame.qml
+LightKey LightKey.qml
+PillSurface PillSurface.qml
+WellSurface WellSurface.qml
+ContextMeter ContextMeter.qml
+LaunchCard LaunchCard.qml
+WaveWipe WaveWipe.qml
+RaisedSheet RaisedSheet.qml
+singleton WindowGround WindowGround.qml
+LinkChooser LinkChooser.qml
+ConfirmPrompt ConfirmPrompt.qml

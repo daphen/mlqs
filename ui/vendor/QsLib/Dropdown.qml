@@ -104,11 +104,12 @@ Item {
         // expand from the top edge as it fades in
         transformOrigin: Item.Top
         scale: dd.open ? 1 : 0.96
-        Behavior on scale { NumberAnimation { duration: Motion.fast; easing.type: Motion.easeOut } }
+        Behavior on scale { NumberAnimation { duration: Motion.move; easing.type: Motion.easeMove } }
         MouseArea { anchors.fill: parent }   // swallow clicks over the panel
 
         ListView {
             id: list
+            ScrollFeel { flick: list }
             width: parent.width
             // concentric with the panel: highlight sits 8px in on every side
             // (list margin 5 + row inset 3), radius 10 = panel radius 18 − 8

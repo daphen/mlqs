@@ -17,7 +17,7 @@ FloatingWindow {
     implicitWidth: 1480
     implicitHeight: 950
     // reference layout: flat canvas, panes float as cards on it
-    color: Ground.color
+    color: WindowGround.color
 
     component CapGap: Item { width: 8; height: 1 }
 
@@ -117,7 +117,7 @@ FloatingWindow {
     // picker-style scrim: dim the app while composing
     Rectangle {
         anchors.fill: parent
-        color: Qt.alpha(Ground.color, 0.72); opacity: (composer.visible || eventComposer.visible) ? 1 : 0
+        color: Qt.alpha(WindowGround.color, 0.72); opacity: (composer.visible || eventComposer.visible) ? 1 : 0
         visible: opacity > 0
         Behavior on opacity { NumberAnimation { duration: 140 } }
     }
@@ -253,7 +253,7 @@ FloatingWindow {
     Rectangle {
         id: statusbar
         anchors { left: parent.left; right: parent.right; bottom: parent.bottom }
-        height: 36; color: Ground.color
+        height: 36; color: WindowGround.color
         readonly property bool inConv: Backend.openConvId !== ""
 
         Row {

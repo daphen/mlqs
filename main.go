@@ -328,9 +328,8 @@ type searchKey struct {
 	account string
 }
 
-// startSearch cancels the window's previous search of this account, so a
-// superseded query stops spending provider quota. Called from the socket
-// reader, so registration order is command order.
+// startSearch cancels this window's previous search of the account (saves quota).
+// Called from the socket reader, so registration order is command order.
 func (d *daemon) startSearch(conn net.Conn, account string) (context.Context, func()) {
 	ctx, cancel := context.WithCancel(context.Background())
 	k := searchKey{conn, account}

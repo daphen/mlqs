@@ -16,9 +16,8 @@ Rectangle {
         return Backend.messages.length > 0 ? Backend.messages[Backend.messages.length - 1] : null
     }
 
-    // The focused actionable invite, else null. Uses focusedMsg's fallback to
-    // the newest message, so `y` accepts a single-message invite. .ics invites
-    // carry no meeting; cancelled or no-response-requested meetings get no RSVP.
+    // focusedMsg falls back to the newest message, so ⇧Y works on a single-message
+    // invite. .ics invites carry no meeting; cancelled/no-response ones get no RSVP.
     function inviteMsg() {
         const m = focusedMsg()
         return (m && m.hasInvite && canRespond(m.meeting)) ? m : null

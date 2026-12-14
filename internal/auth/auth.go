@@ -67,9 +67,8 @@ func oauthConfig(a config.Account, redirect string) (*oauth2.Config, error) {
 	return nil, fmt.Errorf("account %q: unknown vendor %q", a.Name, a.Vendor)
 }
 
-// graphScopes is the delegated permission set for an outlook account.
-// Mail.ReadWrite.Shared is only requested when shared mailboxes are
-// configured, so accounts without them never see an extra consent prompt.
+// Mail.ReadWrite.Shared only when shared mailboxes are configured, so other
+// accounts never see an extra consent prompt.
 func graphScopes(a config.Account) []string {
 	scopes := []string{
 		"offline_access",

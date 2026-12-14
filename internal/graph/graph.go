@@ -53,9 +53,8 @@ type Client struct {
 	wellKnown map[string]string // [addr+"|"+]wellKnownName -> folder id
 }
 
-// Shared-mailbox ids are namespaced so every provider-facing id (folder,
-// conversation, message) carries the mailbox it lives in: "shared:<addr>:<id>".
-// Graph ids are base64 and addresses have no colon, so the split is unambiguous.
+// Every provider-facing shared-mailbox id is "shared:<addr>:<id>"; Graph ids are
+// base64 and addresses have no colon, so the split is unambiguous.
 const sharedPrefix = "shared:"
 
 // mailbox splits a provider-facing id into the owning mailbox address ("" for
@@ -234,9 +233,8 @@ func (c *Client) ListFolders(ctx context.Context) ([]provider.Folder, error) {
 	// stable order: inbox, sent, drafts, archive, spam, trash, then labels
 	rank := map[string]int{"inbox": 0, "sent": 1, "drafts": 2, "archive": 3, "spam": 4, "trash": 5, "label": 6}
 	sort.SliceStable(out, func(i, j int) bool { return rank[out[i].Role] < rank[out[j].Role] })
-	// Shared mailboxes: one row each (their Inbox), role "shared". Unread is
-	// deliberately zeroed — delegated mail must never feed badges, the unified
-	// inbox or notifications; it is a place you go, not something that pulls.
+	// one "shared" row per mailbox (its Inbox). Unread stays 0: delegated mail
+	// must never feed badges, the unified inbox or notifications.
 	for _, addr := range c.SharedMailboxes {
 		var f apiFolder
 		q := url.Values{"$select": {"id,totalItemCount"}}

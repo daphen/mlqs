@@ -133,24 +133,27 @@ func (c *personalCalendar) RSVP(_ context.Context, calID, eventID, status string
 }
 
 func TestSharedInviteRSVPLeavesPersonalCalendarAlone(t *testing.T) {
-	cal := &personalCalendar{}
-	d := &daemon{providers: map[string]provider.Provider{"work": sharedInviteProvider{}},
-		cals: map[string]provider.CalendarProvider{"work": cal}}
-	client, server := net.Pipe()
-	defer client.Close()
-	go func() {
-		d.handle(server, command{Type: "rsvpmail", Account: "work", Conv: "shared:support@example.test:C1",
-			ID: "shared:support@example.test:M1", Text: "accepted"})
-		server.Close()
-	}()
-	var ev map[string]any
-	if err := json.NewDecoder(client).Decode(&ev); err != nil {
-		t.Fatal(err)
-	}
-	if len(cal.rsvps) != 0 {
-		t.Fatalf("shared invite RSVPed the personal calendar: %v", cal.rsvps)
-	}
-	if ev["type"] != "toast" || !strings.Contains(ev["text"].(string), "shared mailbox") {
-		t.Fatalf("shared RSVP event = %#v", ev)
+	// "" is the .ics lookup; an event id is the Graph fast path
+	for _, event := range []string{"", "shared-event-1"} {
+		cal := &personalCalendar{}
+		d := &daemon{providers: map[string]provider.Provider{"work": sharedInviteProvider{}},
+			cals: map[string]provider.CalendarProvider{"work": cal}}
+		client, server := net.Pipe()
+		go func() {
+			d.handle(server, command{Type: "rsvpmail", Account: "work", Conv: "shared:support@example.test:C1",
+				ID: "shared:support@example.test:M1", Event: event, Text: "accepted"})
+			server.Close()
+		}()
+		var ev map[string]any
+		if err := json.NewDecoder(client).Decode(&ev); err != nil {
+			t.Fatal(err)
+		}
+		client.Close()
+		if len(cal.rsvps) != 0 {
+			t.Fatalf("event %q: shared invite RSVPed the personal calendar: %v", event, cal.rsvps)
+		}
+		if ev["type"] != "toast" || !strings.Contains(ev["text"].(string), "shared mailbox") {
+			t.Fatalf("event %q: shared RSVP event = %#v", event, ev)
+		}
 	}
 }

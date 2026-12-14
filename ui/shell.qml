@@ -36,7 +36,8 @@ FloatingWindow {
         function onActiveChanged() {
             // unsent work keeps the window mapped: focus-or-launch helpers can't
             // find a hidden window and would cold-start a fresh, empty UI (#27)
-            if (!target.active && win.visible && !composer.visible
+            if (!target.active && win.visible && Quickshell.env("MLQS_HIDE_ON_BLUR") !== "0"
+                    && !composer.visible
                     && !eventComposer.visible && !conv.replyDraft) win.hideWarm()
         }
     }

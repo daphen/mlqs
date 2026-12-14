@@ -58,6 +58,64 @@ Rectangle {
         function onCurrentFolderIdChanged() { list.currentIndex = 0; idx.visualEnd() }
     }
 
+    // declared before the header so Tab reaches its actions before the search field
+    Rectangle {
+        id: authBanner
+        objectName: "authBanner"
+        visible: Backend.authRequiredAccount !== ""
+        anchors { top: header.bottom; left: parent.left; right: parent.right
+                  leftMargin: 8; rightMargin: 14 }
+        height: visible ? 40 : 0
+        radius: 8
+        color: Theme.itemSelected
+        Keys.onEscapePressed: Backend.dismissReauth()
+        // a hidden button keeps key focus; hand it back to the shell's key router
+        onVisibleChanged: if (!visible && (signIn.activeFocus || dismiss.activeFocus)) idx.searchDone()
+
+        Text {
+            objectName: "authBannerText"
+            anchors { left: parent.left; leftMargin: 14; right: authActions.left; rightMargin: 10
+                      verticalCenter: parent.verticalCenter }
+            elide: Text.ElideRight
+            text: Backend.authWaiting ? "Waiting for sign-in — complete it in your browser…"
+                : (Backend.conversationError || "Your " + Backend.accountLabel(Backend.authRequiredAccount) + " session expired.")
+            color: Theme.fg; font.family: Theme.fontFamily; font.pixelSize: 12
+        }
+        component BannerButton: Button {
+            implicitHeight: 26
+            leftPadding: 8; rightPadding: 8
+            font.family: Theme.fontFamily; font.pixelSize: 12
+            Keys.onReturnPressed: clicked()
+            Keys.onEnterPressed: clicked()
+            contentItem: Text {
+                text: parent.text; font: parent.font; color: Theme.fg
+                horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter
+            }
+            background: Rectangle {
+                radius: 6; color: Theme.surface2
+                border.width: parent.visualFocus ? 1 : 0; border.color: Theme.fg_muted
+            }
+        }
+        Row {
+            id: authActions
+            anchors { right: parent.right; rightMargin: 10; verticalCenter: parent.verticalCenter }
+            spacing: 6
+            BannerButton {
+                id: signIn
+                objectName: "authSignIn"
+                text: Backend.authWaiting ? "Cancel" : "Sign in again"
+                onClicked: Backend.authWaiting ? Backend.dismissReauth() : Backend.startReauth()
+            }
+            BannerButton {
+                id: dismiss
+                objectName: "authDismiss"
+                visible: !Backend.authWaiting
+                text: "Dismiss"
+                onClicked: Backend.dismissReauth()
+            }
+        }
+    }
+
     // header: folder name + count, on the canvas (52px matches the sidebar's
     // account-tab band)
     Rectangle {
@@ -152,24 +210,20 @@ Rectangle {
         }
     }
 
-    Card {
+    TabBar {
         id: card
-        anchors { top: header.bottom; left: parent.left; right: parent.right; bottom: parent.bottom
+        objectName: "mailListSurface"
+        anchors { top: authBanner.bottom; left: parent.left; right: parent.right; bottom: parent.bottom
                   topMargin: 6; leftMargin: 8; rightMargin: 14; bottomMargin: 14 }
-        // concentric with the row pills: pill radius (58/2 = 29) + 14px inset
-        radius: 43
-        color: Theme.surface0
-        border.width: 1
-        border.color: Theme.hairlineSoft
     }
 
     ListView {
         id: list
-        // 11 + the pill's own 3px margin = 14, matching the side inset so the
-        // card corner stays concentric with the pills on both axes
-        anchors { fill: card; topMargin: 11; bottomMargin: 11 }
+        anchors { fill: card; topMargin: card.padding - 3; bottomMargin: card.padding - 3 }
         model: Backend.convs
         clip: true
+        // rows are heavy (TabFace, icon effects); rebuilding each one that scrolls in was the scroll/j-k stall
+        reuseItems: true
         boundsBehavior: Flickable.StopAtBounds
         highlightMoveDuration: 60
         preferredHighlightBegin: 80
@@ -200,22 +254,24 @@ Rectangle {
             readonly property bool cursor: index === list.currentIndex
             readonly property bool sel: idx.inSel(index)
 
-            // reference-style pill rows in our tokens: unread pops as a raised
-            // card, read rests on the surface, and selection carries the accent
-            Rectangle {
+            TabFace {
+                id: rowFace
+                objectName: "mailRowFace"
                 anchors.fill: parent
-                anchors.leftMargin: idx.active ? 42 : 14
-                anchors.rightMargin: 14
+                anchors.leftMargin: idx.active ? 42 : card.padding
+                anchors.rightMargin: card.padding
                 anchors.topMargin: 3; anchors.bottomMargin: 3
-                radius: height / 2
-                color: row.sel ? Theme.surface3
-                     : row.cursor && idx.active ? Theme.itemCursor
-                     : row.unread ? Theme.surface : Theme.surface0
-                border.width: row.unread ? 1 : 0
-                border.color: Theme.hairlineSoft
-                Behavior on color { ColorAnimation { duration: 120; easing.type: Easing.InOutQuad } }
-                Behavior on border.color { ColorAnimation { duration: 120; easing.type: Easing.InOutQuad } }
+                base: card.face
+                selected: row.sel
+                cursor: row.cursor && idx.active
+                hovered: rowHover.hovered
+                // overrides TabFace's fade: a recycled row must not fade from the row it last showed
+                Behavior on color { enabled: !row.pooled; ColorAnimation { duration: 140 } }
             }
+            property bool pooled: false
+            ListView.onPooled: pooled = true
+            ListView.onReused: pooled = false
+            HoverHandler { id: rowHover; cursorShape: Qt.PointingHandCursor }
 
             // gutter: rel numbers stay put in visual mode — the range is readable as counts
             Item {
@@ -240,28 +296,39 @@ Rectangle {
                 }
             }
 
-            // always-on checkbox (reference-style); fills on visual-mode selection
-            Rectangle {
-                anchors.left: parent.left; anchors.leftMargin: idx.active ? 56 : 28
+            Item {
+                id: rowState
+                objectName: "mailRowStatus"
+                anchors.left: rowFace.left; anchors.leftMargin: 10
                 anchors.verticalCenter: parent.verticalCenter
-                width: 18; height: 18; radius: 6
-                // solid card-white fill so the box reads on tinted pills too
-                color: row.sel ? Theme.surface3 : Theme.bg
-                border.width: 1
-                border.color: row.sel ? Theme.hairline : Qt.rgba(Theme.fg.r, Theme.fg.g, Theme.fg.b, 0.25)
-                Icon {
-                    visible: row.sel
+                width: 20; height: 20
+                Rectangle {
+                    objectName: "mailUnreadDot"
                     anchors.centerIn: parent
-                    width: 11; height: 11
-                    name: "check"
-                    color: Theme.fg
+                    visible: !row.sel
+                    width: 8; height: 8; radius: 4
+                    color: row.unread ? Theme.fg : Theme.fg_muted
+                    opacity: row.unread ? 1 : 0.45
+                }
+                Rectangle {
+                    objectName: "mailSelectionBox"
+                    anchors.centerIn: parent
+                    visible: row.sel
+                    width: 18; height: 18; radius: 6
+                    color: Theme.surface3
+                    border.width: 1; border.color: Theme.hairline
+                    Icon {
+                        anchors.centerIn: parent
+                        width: 11; height: 11
+                        name: "check"; color: Theme.fg
+                    }
                 }
             }
             // flag only when it says something — starred, cursor, or in the visual range
             Icon {
                 id: star
                 visible: row.starred || row.sel || (row.cursor && idx.active)
-                anchors.left: parent.left; anchors.leftMargin: idx.active ? 86 : 58
+                anchors.right: whoText.right
                 anchors.verticalCenter: parent.verticalCenter
                 width: 14; height: 14
                 name: "flag-7"
@@ -271,9 +338,11 @@ Rectangle {
 
             Text {
                 id: whoText
-                anchors.left: parent.left; anchors.leftMargin: idx.active ? 112 : 84
+                objectName: "mailSender"
+                anchors.left: rowState.right; anchors.leftMargin: 6
                 anchors.verticalCenter: parent.verticalCenter
                 width: 210
+                rightPadding: star.visible ? 20 : 0
                 text: row.who
                 color: row.unread ? Theme.fg : Theme.fg_secondary
                 font.family: Theme.fontFamily

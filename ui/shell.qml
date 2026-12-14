@@ -32,6 +32,16 @@ FloatingWindow {
     onVisibleChanged: if (!visible && !_selfHide) Qt.quit()
 
     Connections {
+        target: win.contentItem.Window.window
+        function onActiveChanged() {
+            // unsent work keeps the window mapped: focus-or-launch helpers can't
+            // find a hidden window and would cold-start a fresh, empty UI (#27)
+            if (!target.active && win.visible && !composer.visible
+                    && !eventComposer.visible && !conv.replyDraft) win.hideWarm()
+        }
+    }
+
+    Connections {
         target: Backend
         function onSummonRequested() { win.visible = true }
         function onDismissRequested() { win.hideWarm() }
@@ -675,6 +685,7 @@ FloatingWindow {
                     break
                 case Qt.Key_F: conv.startHints(); break
                 case Qt.Key_I: conv.cursorExit(); conv.focusReply(); break
+                case Qt.Key_A: conv.replyAll = !conv.replyAll; break
                 case Qt.Key_Escape:
                     if (conv.anchored) conv.dropAnchor()
                     else if (conv.showCursor) conv.showCursor = false

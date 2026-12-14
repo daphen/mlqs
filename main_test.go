@@ -110,6 +110,10 @@ func (expiredProvider) GetConversation(context.Context, string) ([]provider.Mess
 	return nil, &oauth2.RetrieveError{ErrorCode: "invalid_grant"}
 }
 
+func (expiredProvider) ListFolders(context.Context) ([]provider.Folder, error) {
+	return nil, &oauth2.RetrieveError{ErrorCode: "invalid_grant"}
+}
+
 func TestSendLearnsContactsOnlyAfterSuccess(t *testing.T) {
 	t.Setenv("XDG_DATA_HOME", t.TempDir())
 	db, err := cache.Open()
@@ -323,6 +327,29 @@ func TestConversationExpiredSessionRequestsAuthentication(t *testing.T) {
 	}
 	if event["type"] != "authRequired" || event["account"] != "work" ||
 		event["operation"] != "conversation" || event["id"] != "thread-1" {
+		t.Fatalf("unexpected event: %#v", event)
+	}
+}
+
+func TestColdFolderListExpiredSessionRequestsAuthentication(t *testing.T) {
+	t.Setenv("XDG_DATA_HOME", t.TempDir())
+	db, err := cache.Open()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	client, server := net.Pipe()
+	defer client.Close()
+	defer server.Close()
+
+	d := &daemon{db: db, providers: map[string]provider.Provider{"work": expiredProvider{}}}
+	go d.handle(server, command{Type: "folders", Account: "work"})
+
+	var event map[string]any
+	if err := json.NewDecoder(client).Decode(&event); err != nil {
+		t.Fatal(err)
+	}
+	if event["type"] != "authRequired" || event["account"] != "work" || event["operation"] != "folders" {
 		t.Fatalf("unexpected event: %#v", event)
 	}
 }

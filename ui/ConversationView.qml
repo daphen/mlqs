@@ -101,6 +101,7 @@ Rectangle {
         hideRequested()
     }
     readonly property bool replyHasFocus: replyInput.activeFocus
+    readonly property bool replyDraft: replyInput.text.trim() !== ""
 
     // inline reply: target message (R picks one; default newest) + reply-all
     property string replyTargetId: ""

@@ -101,6 +101,7 @@ Rectangle {
         hideRequested()
     }
     readonly property bool replyHasFocus: replyInput.activeFocus
+    readonly property bool replyDraft: replyInput.text.trim() !== ""
 
     // inline reply: target message (R picks one; default newest) + reply-all
     property string replyTargetId: ""
@@ -228,6 +229,15 @@ Rectangle {
     function _reserved(label) {
         return '\u200B<span style="color:transparent;">&#8201;' + label + '&#8201;&nbsp;</span>'
     }
+    function _decodeEntities(value) {
+        const named = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", nbsp: " " }
+        return String(value || "").replace(/&(#(?:x[0-9a-f]+|\d+)|amp|lt|gt|quot|apos|nbsp);/gi,
+            function(_, entity) {
+                if (entity[0] !== "#") return named[entity.toLowerCase()]
+                const hex = entity[1].toLowerCase() === "x"
+                return String.fromCodePoint(parseInt(entity.slice(hex ? 2 : 1), hex ? 16 : 10))
+            })
+    }
     function _renderHints() {
         let raw = 0, kept = 0
         _hintRe.lastIndex = 0
@@ -275,11 +285,11 @@ Rectangle {
                     .replace(/&nbsp;/g, " ").replace(/&#\d+;/g, "").trim()
                 if (txt.length < 2) { rawSkip.push(true); continue }
                 rawSkip.push(false)
-                urls.push(match[1]); kinds.push("link"); inners.push(""); imgTargets.push(-1)
+                urls.push(_decodeEntities(match[1])); kinds.push("link"); inners.push(""); imgTargets.push(-1)
                 continue
             }
             rawSkip.push(false)
-            urls.push(match[1]); kinds.push("imglink"); imgTargets.push(imgOrd)
+            urls.push(_decodeEntities(match[1])); kinds.push("imglink"); imgTargets.push(imgOrd)
             const segs = inner
                 .replace(/<[^>]+>/g, "\n").split("\n").map(t => t.trim()).filter(t => t.length)
             inners.push(segs.length ? segs[segs.length - 1] : "")
@@ -328,7 +338,7 @@ Rectangle {
     function openTarget(url) {
         if (url.indexOf("file://") === 0) {
             const viewer = Quickshell.env("SLK_MEDIA_VIEWER")
-                        || (Quickshell.env("HOME") + "/.config/endcord/media-viewer.sh")
+                        || (Quickshell.env("HOME") + "/.config/qs-chat-clients/media-viewer.sh")
             Quickshell.execDetached([viewer, url.slice(7), "img"])
             return
         }
@@ -769,10 +779,7 @@ Rectangle {
             /\b\d[\d,.]*\s?(?:USD|EUR|SEK|kr)\b/g,
             /\b\d{4,}\b/g,
         ]
-        const dec = t => t.replace(/<[^>]+>/g, "")
-            .replace(/&amp;/g, "&").replace(/&lt;/g, "<").replace(/&gt;/g, ">")
-            .replace(/&quot;/g, '"').replace(/&nbsp;/g, " ")
-            .replace(/&#(\d+);/g, (_, n) => String.fromCharCode(n)).trim()
+        const dec = t => _decodeEntities(t.replace(/<[^>]+>/g, "")).trim()
         let found = []
         // rendered links: label lands at the <a> tag, copies the href
         const aRe = /<a\s[^>]*href="([^"]+)"[^>]*>([\s\S]*?)<\/a>/gi
@@ -783,7 +790,7 @@ Rectangle {
             const at = doc.indexOf(label, docFrom)
             if (at < 0) continue
             docFrom = at + label.length
-            found.push({ s: at, e: at + label.length, copy: am[1],
+            found.push({ s: at, e: at + label.length, copy: _decodeEntities(am[1]),
                          htmlAt: am.index, htmlEnd: am.index + am[0].length })
         }
         for (const re of pats) {
@@ -1011,20 +1018,19 @@ Rectangle {
             readonly property bool inVisual: cv.cursorMode && index === cv.cursorIndex
             property alias geomEdit: geom
 
-            // the picker cursor verbatim: warm Theme.selection fill + hairpin
-            // (an fg tint reads cold gray and clashes with the family palette)
             readonly property bool multi: Backend.messages.length > 1
             readonly property bool focusedMsg: multi && index === list.currentIndex
             Rectangle {
                 anchors.fill: parent
                 anchors.leftMargin: 10; anchors.rightMargin: 10
                 radius: Theme.radius
-                color: parent.focusedMsg ? Theme.selection : "transparent"
+                color: parent.focusedMsg ? Theme.surface : Theme.surface0
                 border.width: 1
-                // every message keeps a soft outline so thread boundaries read
-                // in long conversations; focus still gets the full accent
-                border.color: parent.focusedMsg ? Theme.hairline
-                             : multi ? Theme.hairlineSoft : "transparent"
+                border.color: parent.focusedMsg
+                            ? Qt.rgba(Theme.fg.r, Theme.fg.g, Theme.fg.b, 0.45)
+                            : Theme.hairlineSoft
+                Behavior on color { ColorAnimation { duration: 120; easing.type: Easing.InOutQuad } }
+                Behavior on border.color { ColorAnimation { duration: 120; easing.type: Easing.InOutQuad } }
             }
             // copy feedback, slqs grammar: flash in sync with the bar morph
             Rectangle {
@@ -1252,6 +1258,34 @@ Rectangle {
                     font.hintingPreference: Font.PreferNoHinting
                     font.pixelSize: 14
                     onLinkActivated: link => cv.openLink(link)
+
+                    function inlineImages() {
+                        const doc = geom.getText(0, geom.length)
+                        const widths = cv._imgWidths(geom)
+                        const srcs = cv._allImgSrcs(geom)
+                        const images = []
+                        let ord = 0
+                        for (let ip = doc.indexOf("\uFFFC"); ip >= 0; ip = doc.indexOf("\uFFFC", ip + 1)) {
+                            const r = geom.positionToRectangle(ip)
+                            const w = cv._objWidth(geom, ip, ord, widths)
+                            if (srcs[ord] && srcs[ord].indexOf("file://") === 0 && w >= 48 && r.height >= 22)
+                                images.push({ x: r.x, y: r.y, w: w, h: r.height, url: srcs[ord] })
+                            ord++
+                        }
+                        return images
+                    }
+
+                    Repeater {
+                        model: bodyText.visible && geom.width > 0 && geom.text.length > 0
+                            ? bodyText.inlineImages() : []
+                        delegate: Item {
+                            required property var modelData
+                            x: modelData.x; y: modelData.y
+                            width: modelData.w; height: modelData.h
+                            HoverHandler { cursorShape: Qt.PointingHandCursor }
+                            TapHandler { onTapped: cv.openTarget(modelData.url) }
+                        }
+                    }
 
                     function computeRects() {
                         if (!(cv.hinting && index === cv.hintIndex)) return
@@ -1793,11 +1827,12 @@ Rectangle {
             height: Math.min(180, replyInput.implicitHeight + 22)
             radius: Theme.radius
             readonly property bool focused: replyInput.activeFocus
-            color: focused ? Theme.tintFill : Theme.surface
-            border.color: focused ? (Theme.mode === "light" ? Theme.fg : "#FFFFFF") : Theme.hairline
-            border.width: focused ? 1.5 : 1
-            Behavior on color { ColorAnimation { duration: 120 } }
-            Behavior on border.color { ColorAnimation { duration: 120 } }
+            color: Theme.bg
+            border.color: focused
+                ? (Theme.mode === "light" ? Theme.ink : Qt.hsla(0.583, 0.29, 0.90, 1))
+                : Theme.hairline
+            border.width: 2
+            Behavior on border.color { ColorAnimation { duration: 650; easing.type: Easing.InOutQuad } }
 
             Flickable {
                 id: replyFlick
@@ -1911,8 +1946,56 @@ Rectangle {
 
     Text {
         anchors.centerIn: parent
-        visible: list.count === 0
+        visible: list.count === 0 && Backend.conversationLoading
+            && Backend.authRequiredAccount === ""
         text: "loading…"
         color: Theme.fg_muted; font.family: Theme.fontFamily; font.pixelSize: 13
+    }
+
+    Column {
+        anchors.centerIn: parent
+        visible: list.count === 0 && Backend.authRequiredAccount !== ""
+        spacing: 14
+
+        Text {
+            anchors.horizontalCenter: parent.horizontalCenter
+            text: Backend.authWaiting ? "Waiting for sign-in…" : Backend.conversationError
+            color: Theme.fg
+            font.family: Theme.fontFamily
+            font.pixelSize: 15
+            font.weight: Theme.fontWeight
+        }
+        Text {
+            anchors.horizontalCenter: parent.horizontalCenter
+            text: Backend.authWaiting
+                ? "Complete sign-in in your browser  ·  Esc to cancel"
+                : "Press Enter to sign in again  ·  Esc to go back"
+            color: Theme.fg_muted
+            font.family: Theme.fontFamily
+            font.pixelSize: 12
+        }
+        Rectangle {
+            anchors.horizontalCenter: parent.horizontalCenter
+            visible: !Backend.authWaiting
+            width: signInRow.implicitWidth + 20
+            height: 32
+            radius: 8
+            color: Theme.itemSelected
+
+            Row {
+                id: signInRow
+                anchors.centerIn: parent
+                spacing: 8
+                KeyCap { anchors.verticalCenter: parent.verticalCenter; text: "↵" }
+                Text {
+                    anchors.verticalCenter: parent.verticalCenter
+                    text: "Sign in again"
+                    color: Theme.fg
+                    font.family: Theme.fontFamily
+                    font.pixelSize: 12
+                }
+            }
+            TapHandler { onTapped: Backend.startReauth() }
+        }
     }
 }

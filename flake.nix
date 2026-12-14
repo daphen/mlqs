@@ -12,7 +12,7 @@
         pname = "mlqs";
         version = "0.1.0";
         src = ./.;
-        vendorHash = "sha256-GqJ4Ee7UOiBedaEXfbvOba+EPmozDGil9WwihY+wkt0=";
+        vendorHash = "sha256-LKV6n94lSzoqYaRsDSJ8QiiICb0Ov/cmJRqYdhY73kA=";
         subPackages = [ "." ];
         # Embed the build's git rev so the daemon can detect newer builds.
         ldflags = [ "-X main.gitRev=${self.rev or ""}" ];
@@ -23,20 +23,22 @@
         meta.mainProgram = "mlqs";
       };
 
+      daemonEnsure = pkgs.writeShellApplication {
+        name = "mlqs-daemon-ensure";
+        runtimeInputs = [ daemon pkgs.coreutils pkgs.python3 pkgs.util-linux ];
+        text = builtins.readFile ./mlqs-daemon-ensure;
+      };
+
       client = pkgs.writeShellApplication {
         name = "mlqs-client";
         # imagemagick: image yanks are png-normalized; python3: rich yank
         # inlines images as data URIs; util-linux: setsid-detached wl-copy
-        runtimeInputs = [ daemon pkgs.quickshell pkgs.procps pkgs.coreutils pkgs.xdg-utils
+        runtimeInputs = [ daemon daemonEnsure pkgs.quickshell pkgs.procps pkgs.coreutils pkgs.xdg-utils
                           pkgs.wl-clipboard pkgs.imagemagick pkgs.python3 pkgs.util-linux ];
         text = ''
           # QsLib resolution: a locally-managed design system (dotfiles) wins;
           # everyone else falls back to the vendored snapshot in the package
           export QML2_IMPORT_PATH="$HOME/.local/share/qml:${daemon}/share/mlqs/ui/vendor''${QML2_IMPORT_PATH:+:$QML2_IMPORT_PATH}"
-          # niri (the mapped-window check below) lives in the system profile, not
-          # this wrapper's runtimeInputs — make it reachable on direct invocation.
-          export PATH="/run/current-system/sw/bin:$PATH"
-          sock="$XDG_RUNTIME_DIR/mlqs.sock"
 
           # serialize the daemon aliveness check + spawn: concurrent launches
           # used to each see "no daemon" and spawn duplicates
@@ -58,18 +60,7 @@
             fi
           done
 
-          alive=""
-          for pid in $(pgrep -x mlqs 2>/dev/null); do
-            # a zombie (unreaped child) matches pgrep but serves nothing
-            case "$(ps -o stat= -p "$pid" 2>/dev/null)" in Z*|"") ;; *) alive=1 ;; esac
-          done
-          if [ -z "$alive" ]; then
-            rm -f "$sock"
-            # 9>&- everywhere we spawn: children must not inherit the launch
-            # lock, or it outlives this script and deadlocks future launches
-            setsid nohup ${daemon}/bin/mlqs >/tmp/mlqs-daemon.log 2>&1 </dev/null 9>&- &
-          fi
-          for _ in $(seq 1 150); do [ -S "$sock" ] && break; sleep 0.1; done
+          MLQS_DAEMON_BIN=${daemon}/bin/mlqs mlqs-daemon-ensure 9>&-
 
           # Poke summonui and succeed only on the daemon ACK saying at least
           # one OTHER client (a real UI) heard the summon broadcast.
@@ -97,28 +88,12 @@
           ' 2>/dev/null
           }
 
-          # A real MAPPED window is the only success signal. A
-          # windowless-but-connected UI is exactly the #11 ghost, so trusting
-          # the client count (summon_ok) would report success while nothing
-          # shows. niri is authoritative; off niri, fall back to summon_ok.
-          have_niri=""
-          if command -v niri >/dev/null 2>&1; then have_niri=1; fi
-          confirm() {
-            if [ -n "$have_niri" ]; then
-              niri msg --json windows 2>/dev/null | grep -q '"title": *"mlqs"'
-            else
-              summon_ok
-            fi
-          }
+          # A connected UI handles the summon itself. Window discovery and focus
+          # belong to whichever desktop launches this portable client.
+          if summon_ok; then exit 0; fi
 
-          # Already showing? niri-jump-or-exec normally focuses a live window
-          # before we run; a race (or the off-niri path) can still land here.
-          if confirm; then exit 0; fi
-
-          # Nothing mapped → reap every mlqs UI (mapped or windowless orphan)
-          # and cold-start, then wait ~5s for a real window; one bounded retry,
-          # else give up loudly rather than leave a silent ghost. The launch
-          # lock is held across this, so a concurrent launch waits.
+          # No UI answered: reap stale UI processes and cold-start one. The
+          # launch lock is held across this, so a concurrent launch waits.
           for _ in 1 2; do
             for pid in $(pgrep -f "quickshell.* -p .*mlqs/ui" || true); do
               kill "$pid" 2>/dev/null || true
@@ -126,19 +101,53 @@
             sleep 0.3
             setsid nohup qs -p "${daemon}/share/mlqs/ui" 9>&- &
             for _ in $(seq 1 50); do
-              if confirm; then exit 0; fi
+              if summon_ok; then exit 0; fi
               sleep 0.1
             done
           done
-          echo "mlqs-client: UI did not map after 2 cold starts" >&2
+          echo "mlqs-client: UI did not connect after 2 cold starts" >&2
           exit 1
         '';
       };
+
+      launcherLockCheck = pkgs.runCommand "mlqs-launcher-lock-check" {
+        nativeBuildInputs = [ pkgs.coreutils pkgs.procps ];
+      } ''
+        export HOME="$TMPDIR/home"
+        export XDG_RUNTIME_DIR="$TMPDIR/run"
+        mkdir -p "$HOME" "$XDG_RUNTIME_DIR"
+
+        ${client}/bin/mlqs-client >"$TMPDIR/client.log" 2>&1 &
+        client_pid=$!
+        cleanup() {
+          kill "$client_pid" 2>/dev/null || true
+          if [ -s "$XDG_RUNTIME_DIR/mlqs.pid" ]; then
+            kill "$(cat "$XDG_RUNTIME_DIR/mlqs.pid")" 2>/dev/null || true
+          fi
+        }
+        trap cleanup EXIT
+
+        for _ in $(seq 1 150); do
+          [ -s "$XDG_RUNTIME_DIR/mlqs.pid" ] && break
+          sleep 0.1
+        done
+        daemon_pid=$(cat "$XDG_RUNTIME_DIR/mlqs.pid")
+        kill -0 "$daemon_pid"
+
+        for fd in "/proc/$daemon_pid/fd/"*; do
+          if [ "$(readlink "$fd")" = "$XDG_RUNTIME_DIR/mlqs-launch.lock" ]; then
+            echo "daemon inherited the client launch lock on $fd" >&2
+            exit 1
+          fi
+        done
+        touch "$out"
+      '';
     in {
       packages.${system} = {
         mlqs = daemon;
         mlqs-client = client;
         default = client;
       };
+      checks.${system}.launcher-lock = launcherLockCheck;
     };
 }

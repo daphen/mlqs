@@ -25,11 +25,15 @@ var (
 	reTags       = regexp.MustCompile(`<[^>]+>`)
 )
 
-// HTML sanitizes email HTML into Qt-safe rich text.
-func HTML(s string) string {
+// sanitizeHTML converts email HTML into Qt-safe rich text; fwd keeps quote
+// containers (a forward's content).
+func sanitizeHTML(s string, fwd bool) string {
 	doc, err := xhtml.Parse(strings.NewReader(s))
 	if err != nil {
-		return Text(reTags.ReplaceAllString(s, " "))
+		return sanitizeText(reTags.ReplaceAllString(s, " "), fwd)
+	}
+	if fwd {
+		unquote(doc)
 	}
 	var b strings.Builder
 	render(doc, &b)
@@ -50,13 +54,13 @@ var doubleEnt = strings.NewReplacer(
 	"&amp;amp;", "&amp;", "&amp;lt;", "&lt;", "&amp;gt;", "&gt;",
 	"&amp;quot;", "&quot;", "&amp;#", "&#")
 
-// Text renders a plain-text body as rich text (escaped, line breaks kept).
-func Text(s string) string {
+// sanitizeText renders a plain-text body as rich text (escaped, line breaks kept).
+func sanitizeText(s string, fwd bool) string {
 	lines := strings.Split(s, "\n")
 	var out []string
 	inQuote := false
 	for _, l := range lines {
-		if strings.HasPrefix(strings.TrimSpace(l), ">") {
+		if !fwd && strings.HasPrefix(strings.TrimSpace(l), ">") {
 			inQuote = true
 			continue
 		}
@@ -71,13 +75,61 @@ func Text(s string) string {
 }
 
 // Rich picks the best body: sanitized HTML when present, else escaped text.
-func Rich(bodyHTML, bodyText string) string {
+func Rich(bodyHTML, bodyText, subject string) string {
 	if strings.TrimSpace(bodyHTML) != "" {
+		if forwarded(subject, bodyHTML) {
+			return sanitizeHTML(bodyHTML, true)
+		}
 		h, _ := trimQuotedHTML(bodyHTML)
-		return HTML(h)
+		return sanitizeHTML(h, false)
+	}
+	if forwarded(subject, bodyText) {
+		return sanitizeText(bodyText, true)
 	}
 	t, _ := trimQuotedText(bodyText)
-	return Text(t)
+	return sanitizeText(t, false)
+}
+
+var (
+	reSubjPrefix = regexp.MustCompile(`(?i)^\s*(re|sv|aw|fwd|fw|vb|wg|tr)\s*:`)
+	reFwdMarker  = regexp.MustCompile(`(?i)begin forwarded message:|vidarebefordrat mejl:|-{3,}\s*(forwarded message|vidarebefordrat meddelande)\s*-{3,}`)
+	// Match full reply attributions, not a forwarder's casual "wrote" or "skrev".
+	reAttribution = regexp.MustCompile(`(?i)\bon\b[^\n]{5,300}?\bwrote:|\bkl\.?\s*\d{1,2}[:.]\d{2}\b[^\n]{0,300}?\bskrev\b`)
+)
+
+func forwarded(subject, s string) bool {
+	if p := reSubjPrefix.FindStringSubmatch(subject); p != nil {
+		switch strings.ToLower(p[1]) {
+		case "re", "sv", "aw":
+			return false
+		}
+		return true
+	}
+	m := reFwdMarker.FindStringIndex(s)
+	if m == nil {
+		return false
+	}
+	before := s[:m[0]]
+	return !reAttribution.MatchString(before) && !reOrigMsg.MatchString(before) && outlookSepCut(before) < 0
+}
+
+// unquote drops only the markers quoted() keys on; style stays so hidden()
+// still applies.
+func unquote(n *xhtml.Node) {
+	if n.Type == xhtml.ElementNode && quoted(n) {
+		kept := n.Attr[:0]
+		for _, a := range n.Attr {
+			switch strings.ToLower(a.Key) {
+			case "class", "id", "type":
+			default:
+				kept = append(kept, a)
+			}
+		}
+		n.Attr = kept
+	}
+	for c := n.FirstChild; c != nil; c = c.NextSibling {
+		unquote(c)
+	}
 }
 
 func attr(n *xhtml.Node, name string) string {

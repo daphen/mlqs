@@ -17,7 +17,7 @@ FloatingWindow {
     implicitWidth: 1480
     implicitHeight: 950
     // reference layout: flat canvas, panes float as cards on it
-    color: Theme.bg_alt
+    color: Theme.bgDim
 
     component CapGap: Item { width: 8; height: 1 }
 
@@ -30,6 +30,16 @@ FloatingWindow {
     property bool _selfHide: false
     function hideWarm() { _selfHide = true; visible = false; _selfHide = false }
     onVisibleChanged: if (!visible && !_selfHide) Qt.quit()
+
+    Connections {
+        target: win.contentItem.Window.window
+        function onActiveChanged() {
+            // unsent work keeps the window mapped: focus-or-launch helpers can't
+            // find a hidden window and would cold-start a fresh, empty UI (#27)
+            if (!target.active && win.visible && !composer.visible
+                    && !eventComposer.visible && !conv.replyDraft) win.hideWarm()
+        }
+    }
 
     Connections {
         target: Backend
@@ -477,6 +487,15 @@ FloatingWindow {
             const ctrl = e.modifiers & Qt.ControlModifier
             const inConv = Backend.openConvId !== ""
 
+            if (inConv && Backend.authRequiredAccount !== "") {
+                if (e.key === Qt.Key_Return || e.key === Qt.Key_Enter)
+                    Backend.startReauth()
+                else if (e.key === Qt.Key_Escape)
+                    Backend.dismissReauth()
+                e.accepted = true
+                return
+            }
+
             // Modals (changelog, cheat sheet) own their own focus + keys via the
             // QsLib Modal scaffold; while one is open it has focus and this router
             // never sees the event.
@@ -667,6 +686,7 @@ FloatingWindow {
                     break
                 case Qt.Key_F: conv.startHints(); break
                 case Qt.Key_I: conv.cursorExit(); conv.focusReply(); break
+                case Qt.Key_A: conv.replyAll = !conv.replyAll; break
                 case Qt.Key_Escape:
                     if (conv.anchored) conv.dropAnchor()
                     else if (conv.showCursor) conv.showCursor = false
@@ -875,7 +895,7 @@ FloatingWindow {
                 else if (win.pane === "index") index.visualStart()
                 break
             case Qt.Key_U:
-                if (!inConv) Backend.undoRemove()
+                if (!inConv) Backend.undoLast()
                 break
             case Qt.Key_F:
                 if (inConv && (e.modifiers & Qt.ShiftModifier)) composer.forward(conv.focusedMsg())

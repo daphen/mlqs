@@ -18,8 +18,10 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"mime"
 	"net/mail"
 	"os"
+	"path/filepath"
 	"regexp"
 	"sort"
 	"strconv"
@@ -1470,45 +1472,6 @@ func (cl *Client) moveToInbox(ctx context.Context, convID string) error {
 	})
 }
 
-// ---- search ----
-
-func (cl *Client) Search(ctx context.Context, q string, limit int) (provider.Page, error) {
-	if limit <= 0 {
-		limit = 50
-	}
-	var page provider.Page
-	err := cl.do(ctx, func(c *imapclient.Client) error {
-		sel, err := c.Select("INBOX", nil).Wait()
-		if err != nil {
-			return err
-		}
-		data, err := c.UIDSearch(&imap.SearchCriteria{Text: []string{q}}, nil).Wait()
-		if err != nil {
-			return err
-		}
-		uids := data.AllUIDs()
-		sort.Slice(uids, func(i, j int) bool { return uids[i] > uids[j] })
-		if len(uids) > limit {
-			uids = uids[:limit]
-		}
-		var set imap.UIDSet
-		set.AddNum(uids...)
-		bufs, err := cl.fetchMeta(c, set)
-		if err != nil {
-			return err
-		}
-		for _, u := range uids {
-			conv := buildConversation("INBOX", sel.UIDValidity, thread{root: u, uids: []imap.UID{u}, maxUID: u}, bufs)
-			page.Conversations = append(page.Conversations, conv)
-		}
-		return nil
-	})
-	if err != nil {
-		return provider.Page{}, err
-	}
-	return page, nil
-}
-
 // ---- send ----
 
 func (cl *Client) Send(ctx context.Context, d provider.Draft) error {
@@ -1663,6 +1626,11 @@ func (cl *Client) buildMIME(d provider.Draft, inReplyTo string) ([]byte, error) 
 		}
 		var ah gomail.AttachmentHeader
 		ah.SetFilename(baseName(path))
+		contentType := mime.TypeByExtension(filepath.Ext(path))
+		if contentType == "" {
+			contentType = "application/octet-stream"
+		}
+		ah.Set("Content-Type", contentType)
 		aw, err := mw.CreateAttachment(ah)
 		if err != nil {
 			return nil, err

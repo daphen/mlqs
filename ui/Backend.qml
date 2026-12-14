@@ -77,9 +77,6 @@ Singleton {
     property string nextCursor: ""
     property string pendingCursor: ""
     property bool loadingConvs: false
-    // folder id whose authoritative (live) page has landed — gates the cached
-    // warm-paint so it can't clobber fresh data mid-load
-    property string _freshFolder: ""
     property var messages: []
     property string openConvId: ""
     property string openConvSubject: ""
@@ -218,6 +215,7 @@ Singleton {
     signal toast(string text)
     signal summonRequested()
     signal dismissRequested()
+    property bool _announced: false
     signal contactsResult(var items, string query)
     function queryContacts(q) { send({ type: "contacts", account: currentAccount, query: q }) }
 
@@ -312,6 +310,7 @@ Singleton {
     // Mark every summarized unread conversation read, reusing the markread path.
     function markAllRead(ids) {
         if (!ids || !ids.length) return
+        lastRead = null
         for (const id of ids) {
             const i = findRow(id)
             const acct = i >= 0 ? (convsModel.get(i).account || currentAccount) : currentAccount
@@ -330,11 +329,13 @@ Singleton {
             if (r.unread) rows.push({ tid: r.tid, account: r.account })
         }
         if (rows.length === 0) { toast("nothing unread here"); return }
+        lastRead = { folderId: currentFolderId, items: rows }
+        lastRemoved = null
         for (const r of rows) {
             send({ type: "markread", account: r.account || currentAccount, id: r.tid, text: "true" })
             setLocalRead(r.tid, true, r.account)
         }
-        toast("marked " + rows.length + " read")
+        toast("Marked all as read · u to undo")
     }
 
     // Safety net: if the daemon never replies (hung provider), drop the spinner.
@@ -407,10 +408,8 @@ Singleton {
         nextCursor = ""; pendingCursor = ""
         _convsByAccount = {}; cursorByAccount = {}; _pagingAccounts = {}; acctError = {}
         loadingConvs = true
-        for (const w of workspaces) {
+        for (const w of workspaces)
             if (_inboxIdFor(w.id) !== "") _fetchUnifiedFor(w.id)
-            else send({ type: "folders", account: w.id })
-        }
     }
 
     function _fetchUnifiedFor(acct) {
@@ -423,6 +422,31 @@ Singleton {
     // unread block first (the ordering invariant convUpdated's reinsertion relies
     // on), date-desc within each block; Threads and search results are chronologies,
     // so they sort on date alone — safe because convUpdated bails out in both.
+    function _mergedResultsComplete() {
+        const accts = accountFilter === "" ? workspaces.map(w => w.id) : [accountFilter]
+        return accts.every(a => _convsByAccount[a] !== undefined)
+    }
+
+    function _listFailed(account, operation) {
+        const expected = threadsView ? "threads" : (searchView ? "search" : (filteredView ? "filtered" : "conversations"))
+        // without a folder list the account's inbox is never requested, so its list failed too
+        const noFolders = operation === "folders" && foldersByAccount[account] === undefined
+        if ((operation !== expected && !noFolders) || !account) return false
+        if (merged) {
+            const errors = Object.assign({}, acctError); errors[account] = true; acctError = errors
+            const paging = Object.assign({}, _pagingAccounts); delete paging[account]; _pagingAccounts = paging
+            if (_convsByAccount[account] === undefined) {
+                const rows = Object.assign({}, _convsByAccount); rows[account] = []; _convsByAccount = rows
+            }
+            loadingConvs = !_mergedResultsComplete()
+            _rebuildMerged()
+        } else if (account === currentAccount) {
+            loadingConvs = false
+            pendingCursor = ""
+        }
+        return true
+    }
+
     function _rebuildMerged() {
         const all = []
         for (const acct in _convsByAccount)
@@ -430,14 +454,25 @@ Singleton {
         all.sort((threadsView || searchView)
             ? ((a, b) => b.dateMs - a.dateMs)
             : ((a, b) => (a.unread === b.unread) ? (b.dateMs - a.dateMs) : (a.unread ? -1 : 1)))
-        convsModel.clear()
+        _replaceRows(all)
+    }
+
+    function _replaceRows(rows) {
         const seen = {}
-        for (const r of all) {
-            const k = rowKey(r.account, r.tid)
-            if (seen[k]) continue
-            seen[k] = true
-            convsModel.append(r)
+        let index = 0
+        for (const row of rows) {
+            const key = rowKey(row.account, row.tid)
+            if (seen[key]) continue
+            seen[key] = true
+            const existing = findRow(row.tid, row.account)
+            if (existing < 0) convsModel.insert(index, row)
+            else {
+                if (existing !== index) convsModel.move(existing, index, 1)
+                convsModel.set(index, row)
+            }
+            index++
         }
+        if (convsModel.count > index) convsModel.remove(index, convsModel.count - index)
     }
 
     // single-key folder jumps (i inbox, s sent, …). Unfiltered, "inbox" means the
@@ -522,6 +557,57 @@ Singleton {
     // from HERE, not currentAccount, or a reply from a merged list sends from the
     // wrong mailbox
     property string openConvAccount: ""
+    property bool conversationLoading: false
+    property string conversationError: ""
+    property string authRequiredAccount: ""
+    property string authRequiredConversation: ""
+    readonly property bool authWaiting: reauth.running
+
+    function accountLabel(id) {
+        const w = workspaces.find(x => x.id === id)
+        const label = w ? (w.name || w.id || w.email || id) : id
+        return label.length ? label.charAt(0).toUpperCase() + label.slice(1) : "Account"
+    }
+    function startReauth() {
+        if (authRequiredAccount === "" || reauth.running) return
+        conversationError = ""
+        reauth.running = true
+    }
+    function dismissReauth() {
+        if (reauth.running) reauth.running = false
+        authRequiredAccount = ""
+        authRequiredConversation = ""
+        conversationError = ""
+        conversationLoading = false
+        closeConv()
+    }
+    function _reauthFinished(code) {
+        if (authRequiredAccount === "") return
+        if (code !== 0) {
+            conversationError = "Sign-in was not completed."
+            return
+        }
+        const account = authRequiredAccount
+        const id = authRequiredConversation
+        authRequiredAccount = ""
+        authRequiredConversation = ""
+        if (id === "") {
+            if (foldersByAccount[account] === undefined) send({ type: "folders", account: account })
+            refresh()
+            return
+        }
+        openConvId = id
+        openConvAccount = account
+        conversationError = ""
+        conversationLoading = true
+        send({ type: "conversation", account: account, id: id })
+    }
+
+    Process {
+        id: reauth
+        command: ["mlqs", "auth", backend.authRequiredAccount]
+        onExited: (code, status) => backend._reauthFinished(code)
+    }
 
     function openConv(row) {
         if (!row || !row.tid) return
@@ -530,6 +616,10 @@ Singleton {
         openConvAccount = acct
         openConvSubject = row.subject || "(no subject)"
         messages = []
+        conversationLoading = true
+        conversationError = ""
+        authRequiredAccount = ""
+        authRequiredConversation = ""
         pendingRead = row.unread ? row.tid : ""
         send({ type: "conversation", account: acct, id: row.tid })
     }
@@ -560,21 +650,27 @@ Singleton {
         else delete readGrace[k]
         const i = findRow(id, merged ? a : undefined)
         if (i >= 0) convsModel.setProperty(i, "unread", !read)
-        if (unified) _bumpUnread(a, read ? -1 : 1)
+        const delta = read ? -1 : 1
+        if (unified || currentFolderId === _inboxIdFor(a)) _bumpUnread(a, delta)
         else folders = folders.map(f => f.id === currentFolderId
-            ? Object.assign({}, f, { unread: Math.max(0, (f.unread || 0) + (read ? -1 : 1)) }) : f)
+            ? Object.assign({}, f, { unread: Math.max(0, (f.unread || 0) + delta) }) : f)
     }
 
     // Shift+R in the index: flip a thread's read state (server + local)
     function toggleRead(row) {
         if (!row || !row.tid) return
+        lastRead = null
         const acct = row.account || currentAccount
         const read = !!row.unread   // unread → mark read; read → mark unread
         send({ type: "markread", account: acct, id: row.tid, text: read ? "true" : "false" })
         setLocalRead(row.tid, read, acct)
     }
 
-    function closeConv() { openConvId = ""; openConvAccount = ""; messages = [] }
+    function closeConv() {
+        openConvId = ""; openConvAccount = ""; messages = []
+        conversationLoading = false; conversationError = ""
+        authRequiredAccount = ""; authRequiredConversation = ""
+    }
 
     function toggleStar(row) {
         if (!row || !row.tid) return
@@ -588,6 +684,7 @@ Singleton {
     // one-level undo for destructive moves (u) — Gmail restores server-side.
     // Holds a LIST so visual-mode batches undo as one unit.
     property var lastRemoved: null
+    property var lastRead: null
 
     function _snapRow(i) {
         const r = convsModel.get(i)
@@ -608,6 +705,7 @@ Singleton {
         }
         if (items.length === 0) return 0
         lastRemoved = { kind: kind, folderId: currentFolderId, items: items }
+        lastRead = null
         for (const it of items) {
             const acct = it.row.account || currentAccount
             send({ type: kind, account: acct, id: it.row.tid })
@@ -633,6 +731,7 @@ Singleton {
     // rows: model rows; if any unread → all read, else all unread
     function batchRead(rows) {
         if (!rows.length) return
+        lastRead = null
         const read = rows.some(r => r.unread)
         for (const r of rows) {
             if (!!r.unread !== read) continue
@@ -653,6 +752,18 @@ Singleton {
             if (i >= 0) convsModel.setProperty(i, "starred", star)
         }
         toast(star ? "starred" : "unstarred")
+    }
+
+    function undoLast() {
+        if (!lastRead) { undoRemove(); return }
+        const lr = lastRead
+        lastRead = null
+        for (const r of lr.items) {
+            const acct = r.account || currentAccount
+            send({ type: "markread", account: acct, id: r.tid, text: "false" })
+            if (lr.folderId === currentFolderId) setLocalRead(r.tid, false, acct)
+        }
+        toast("Restored unread mail")
     }
 
     function undoRemove() {
@@ -982,12 +1093,11 @@ Singleton {
             }
             // keep EVERY account's list — the merged fetch needs each inbox id,
             // and they differ per provider
+            const firstFolders = foldersByAccount[e.account] === undefined
             const fm = Object.assign({}, foldersByAccount)
             fm[e.account] = e.folders || []
             foldersByAccount = fm
-            // unified and this account hasn't been fetched yet → now we can
-            if (unified && inboxF && _convsByAccount[e.account] === undefined
-                    && !_pagingAccounts[e.account])
+            if (unified && firstFolders && inboxF)
                 _fetchUnifiedFor(e.account)
             if (e.account !== currentAccount) return
             // deterministic order: the daemon may deliver cached + fresh lists
@@ -1019,7 +1129,7 @@ Singleton {
                 const sm = Object.assign({}, _convsByAccount)
                 sm[sacct] = e.items || []
                 _convsByAccount = sm
-                loadingConvs = false
+                loadingConvs = !_mergedResultsComplete()
                 _rebuildMerged()
                 return
             }
@@ -1031,7 +1141,7 @@ Singleton {
                 const tm = Object.assign({}, _convsByAccount)
                 tm[tacct] = e.items || []
                 _convsByAccount = tm
-                loadingConvs = false
+                loadingConvs = !_mergedResultsComplete()
                 _rebuildMerged()
                 return
             }
@@ -1041,57 +1151,57 @@ Singleton {
                 const acct = e.account || ""
                 if (acct === "" || (e.folder || "") !== _inboxIdFor(acct)) return
                 const paging = !!_pagingAccounts[acct]
-                // the cached warm-paint only fills an account we have nothing for
-                if (e.cached) {
-                    if (_convsByAccount[acct] === undefined) {
-                        const cm = Object.assign({}, _convsByAccount)
-                        cm[acct] = e.items || []
-                        _convsByAccount = cm
-                        _rebuildMerged()
-                    }
-                    return
-                }
-                loadingConvs = false
+                if (e.cached && (paging || _convsByAccount[acct] !== undefined)) return
                 const em = Object.assign({}, acctError); delete em[acct]; acctError = em
                 const cm2 = Object.assign({}, _convsByAccount)
                 // a page appends to that account's rows; a fresh load replaces them
                 cm2[acct] = paging ? (cm2[acct] || []).concat(e.items || []) : (e.items || [])
                 _convsByAccount = cm2
-                const km = Object.assign({}, cursorByAccount); km[acct] = e.next || ""; cursorByAccount = km
-                if (paging) { const pm = Object.assign({}, _pagingAccounts); delete pm[acct]; _pagingAccounts = pm }
+                if (!e.cached) {
+                    const km = Object.assign({}, cursorByAccount); km[acct] = e.next || ""; cursorByAccount = km
+                    if (paging) { const pm = Object.assign({}, _pagingAccounts); delete pm[acct]; _pagingAccounts = pm }
+                }
+                loadingConvs = !_mergedResultsComplete()
                 _rebuildMerged()
                 return
             }
             if (e.account !== currentAccount) return
             if ((e.folder || "") !== currentFolderId) return
             const items = e.items || []
-            if (e.cached) {
-                // warm-start paint: fill instantly, but never overwrite a live
-                // result that already landed for this folder (races the fetch)
-                if (pendingCursor === "" && (convsModel.count === 0
-                        || _freshFolder !== currentAccount + "/" + currentFolderId)) {
-                    convsModel.clear()
-                    for (const c of items) if (findRow(c.id) < 0) convsModel.append(toRow(c))
-                    loadingConvs = false
-                }
-                return
-            }
-            // live result — authoritative; replaces the cached paint
+            if (e.cached && (!loadingConvs || pendingCursor !== "" || convsModel.count > 0)) return
             loadingConvs = false
-            _freshFolder = currentAccount + "/" + currentFolderId
-            if (pendingCursor !== "") pendingCursor = ""
-            else convsModel.clear()
-            // later pages can overlap the stitched unread block — dedup
-            for (const c of items) if (findRow(c.id) < 0) convsModel.append(toRow(c))
-            nextCursor = e.next || ""
+            if (pendingCursor !== "") {
+                pendingCursor = ""
+                // later pages can overlap the stitched unread block — dedup
+                for (const c of items) if (findRow(c.id) < 0) convsModel.append(toRow(c))
+            } else _replaceRows(items.map(c => toRow(c)))
+            if (!e.cached) nextCursor = e.next || ""
         } else if (e.type === "conversation") {
             if (e.id === openConvId) {
                 messages = e.messages || []
+                conversationLoading = false
+                conversationError = ""
+                authRequiredAccount = ""
+                authRequiredConversation = ""
                 if (pendingRead === e.id) {
                     send({ type: "markread", account: e.account || openConvAccount, id: e.id })
                     setLocalRead(e.id, true, e.account || openConvAccount)
                     pendingRead = ""
                 }
+            }
+        } else if (e.type === "authRequired") {
+            if (e.operation === "conversation" && e.id === openConvId
+                    && e.account === (openConvAccount || currentAccount)) {
+                conversationLoading = false
+                authRequiredAccount = e.account
+                authRequiredConversation = e.id
+                conversationError = "Your " + accountLabel(e.account) + " session expired."
+            } else if (_listFailed(e.account, e.operation)) {
+                if (openConvId === "" && authRequiredAccount === "") {
+                    authRequiredAccount = e.account
+                    authRequiredConversation = ""
+                    conversationError = ""
+                } else toast("Your " + accountLabel(e.account) + " session expired.")
             }
         } else if (e.type === "convUpdated") {
             if (!e.conv) return
@@ -1160,9 +1270,10 @@ Singleton {
             if (!filteredView) return
             const acct = e.account || ""
             const m = Object.assign({}, _convsByAccount); m[acct] = e.items || []; _convsByAccount = m
-            loadingConvs = false
-            // reuse the merged-inbox rebuild: same shape, one list across accounts
-            _rebuildMerged()
+            if (_mergedResultsComplete()) {
+                loadingConvs = false
+                _rebuildMerged()
+            }
         } else if (e.type === "contacts") {
             contactsResult(e.items || [], e.query || "")
         } else if (e.type === "readmarked") {
@@ -1211,15 +1322,13 @@ Singleton {
             summonRequested()
         } else if (e.type === "dismiss") {
             dismissRequested()
+        } else if (e.type === "summonack") {
+            // our startup summon reached another UI window: it took over (#27)
+            if (e.clients > 0) Qt.quit()
         } else if (e.type === "toast") {
             // merged view: a provider failing (bad host, dead auth) toasts per
             // account — mark it and keep whatever else arrived, and stop waiting
-            if (merged && e.account && _convsByAccount[e.account] === undefined) {
-                const em2 = Object.assign({}, acctError); em2[e.account] = true; acctError = em2
-                const cm3 = Object.assign({}, _convsByAccount); cm3[e.account] = []; _convsByAccount = cm3
-                loadingConvs = false
-                _rebuildMerged()
-            }
+            _listFailed(e.account, e.operation)
             if ((e.text || "").indexOf("mlqs send") === 0)
                 messages = messages.map(m => m.sending ? Object.assign({}, m, { sending: false, failed: true }) : m)
             toast(e.text || "")
@@ -1267,6 +1376,14 @@ Singleton {
             parser: SplitParser { onRead: data => { backend.lastRecv = Date.now(); backend.onEvent(data) } }
             onConnectionStateChanged: {
                 if (!connected) return
+                backend.lastRecv = Date.now()
+                // first connect only: re-show an already running UI instead of
+                // becoming a second one; a reconnect must not re-show hidden UIs.
+                // Direct write: this fires inside createObject, before backend.sock is set
+                if (!backend._announced) {
+                    backend._announced = true
+                    write(JSON.stringify({ type: "summonui", ui: true }) + "\n")
+                }
                 // daemon re-sends workspaces on connect; refresh the open view too
                 if (backend.unified) backend.selectUnified()
                 else if (backend.threadsView) backend.selectThreads()
@@ -1290,6 +1407,11 @@ Singleton {
     }
     Component.onCompleted: _redial()
 
+    Process {
+        id: daemonRecovery
+        command: ["mlqs-daemon-ensure"]
+    }
+
     // Re-dial whenever the daemon has been silent too long. It pings every
     // 3s, so 8s of silence = dead socket or never connected; a large tick gap
     // means we were suspended/hibernated — re-dial for a fresh bootstrap.
@@ -1304,6 +1426,7 @@ Singleton {
             lastTick = now
             if (cooldown > 0 && !frozen) { cooldown--; return }
             if (frozen || (now - backend.lastRecv) > 8000) {
+                if (!daemonRecovery.running) daemonRecovery.running = true
                 backend._redial()
                 cooldown = 3
             }

@@ -19,10 +19,11 @@ Modal {
     // collapsed preview: the ten first accepted people — or, before anyone has
     // accepted, the ten first invited, so the list never renders empty
     readonly property var previewAttendees: (acceptedAttendees.length > 0 ? acceptedAttendees : attendees).slice(0, 10)
+    readonly property bool attendeesTruncated: attendees.length > previewAttendees.length
     readonly property var visibleAttendees: attendeesExpanded ? attendees : previewAttendees
 
     onKeyPressed: event => {
-        if (event.key === Qt.Key_A && !(event.modifiers & Qt.ControlModifier)) {
+        if (em.attendeesTruncated && event.key === Qt.Key_A && !(event.modifiers & Qt.ControlModifier)) {
             attendeesExpanded = !attendeesExpanded
             event.accepted = true
         }
@@ -54,10 +55,10 @@ Modal {
         KeyCap { visible: em.ev && em.ev.meetLink !== ""; anchors.verticalCenter: parent.verticalCenter; small: true; text: "↵" }
         CapLabel { visible: em.ev && em.ev.meetLink !== ""; anchors.verticalCenter: parent.verticalCenter; text: "join" }
         Item { visible: em.ev && em.ev.meetLink !== ""; width: 10; height: 1 }
-        KeyCap { visible: em.attendees.length > 0; anchors.verticalCenter: parent.verticalCenter; small: true; text: "a" }
-        CapLabel { visible: em.attendees.length > 0; anchors.verticalCenter: parent.verticalCenter
+        KeyCap { visible: em.attendeesTruncated; anchors.verticalCenter: parent.verticalCenter; small: true; text: "a" }
+        CapLabel { visible: em.attendeesTruncated; anchors.verticalCenter: parent.verticalCenter
                    text: em.attendeesExpanded ? "collapse attendees" : "all attendees" }
-        Item { visible: em.attendees.length > 0; width: 10; height: 1 }
+        Item { visible: em.attendeesTruncated; width: 10; height: 1 }
         KeyCap { anchors.verticalCenter: parent.verticalCenter; small: true; text: "esc" }
         CapLabel { anchors.verticalCenter: parent.verticalCenter; text: "close" }
     }
@@ -114,7 +115,7 @@ Modal {
                 }
             }
             Text {
-                visible: em.attendees.length > em.previewAttendees.length
+                visible: em.attendeesTruncated
                 text: em.attendeesExpanded ? "show fewer"
                     : "+" + (em.attendees.length - em.previewAttendees.length) + " more"
                 color: Theme.sky; font.family: Theme.fontFamily; font.pixelSize: 11

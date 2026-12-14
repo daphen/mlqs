@@ -434,6 +434,10 @@ Singleton {
         // without a folder list the account's inbox is never requested, so its list failed too
         const noFolders = operation === "folders" && foldersByAccount[account] === undefined
         if ((operation !== expected && !noFolders) || !account) return false
+        if (operation === "search") {
+            searchFailed = true
+            const p = Object.assign({}, _pagingAccounts); delete p[account]; _pagingAccounts = p
+        }
         if (merged) {
             const errors = Object.assign({}, acctError); errors[account] = true; acctError = errors
             const paging = Object.assign({}, _pagingAccounts); delete paging[account]; _pagingAccounts = paging
@@ -529,18 +533,18 @@ Singleton {
     }
 
     function loadMore() {
-        // Threads and search results are whole answers, not pages: provider.Search
-        // takes no cursor, so there is nothing to ask for. Firing the folder request
-        // below with their sentinel id is what used to garble a long result list.
-        if (threadsView || searchView) return
-        if (unified) {
+        // Threads is a whole answer, not pages. Firing the folder request below with
+        // its sentinel id is what used to garble a long result list.
+        if (threadsView) return
+        if (unified || searchView) {
             // page every account that still has mail; each keeps its own cursor
             // (three unrelated formats server-side, so they can't be combined)
             for (const acct in cursorByAccount) {
                 if (cursorByAccount[acct] === "" || _pagingAccounts[acct]) continue
                 const p = Object.assign({}, _pagingAccounts); p[acct] = true; _pagingAccounts = p
-                send({ type: "conversations", account: acct,
-                       folder: _inboxIdFor(acct), cursor: cursorByAccount[acct] })
+                send(searchView
+                     ? { type: "search", account: acct, query: searchQuery, id: _searchId, cursor: cursorByAccount[acct] }
+                     : { type: "conversations", account: acct, folder: _inboxIdFor(acct), cursor: cursorByAccount[acct] })
             }
             return
         }
@@ -1039,6 +1043,12 @@ Singleton {
     property string searchQuery: ""
     property string _preSearchId: ""
     property string _preSearchName: ""
+    // Each run gets an id the daemon echoes back, so a slower earlier query (or one
+    // already left) can't overwrite the results or errors of the current one.
+    property int _searchSeq: 0
+    property string _searchId: ""
+    property bool searchFailed: false
+    function _staleSearch(e) { return e.operation === "search" && e.id !== _searchId }
 
     // Search follows the account scope, same fan-out as Threads. It is a real view
     // (`__search`), not the empty id that also means "nothing loaded yet" — refresh
@@ -1050,10 +1060,11 @@ Singleton {
         currentFolderId = "__search"; currentFolderName = "search: " + q
         openConvId = ""; messages = []
         convsModel.clear(); nextCursor = ""; pendingCursor = ""
-        _convsByAccount = {}
-        loadingConvs = true
+        _convsByAccount = {}; cursorByAccount = {}; _pagingAccounts = {}
+        _searchId = String(++_searchSeq); searchFailed = false
         const accts = accountFilter === "" ? workspaces.map(w => w.id) : [accountFilter]
-        for (const a of accts) send({ type: "search", account: a, query: q })
+        for (const a of accts) send({ type: "search", account: a, query: q, id: _searchId })
+        loadingConvs = !_mergedResultsComplete()
     }
 
     // Leave the search entirely — results gone, previous view restored. A search
@@ -1061,7 +1072,7 @@ Singleton {
     function exitSearch() {
         if (!searchView) return
         const id = _preSearchId, name = _preSearchName
-        searchQuery = ""; _preSearchId = ""; _preSearchName = ""
+        searchQuery = ""; _preSearchId = ""; _preSearchName = ""; _searchId = ""
         if (id === "" || id === "__all") { selectUnified(); return }
         if (id === "__calendar") { selectCalendar(); return }
         selectFolder(id, name)
@@ -1153,17 +1164,17 @@ Singleton {
                 if (inbox) _loadFolder(inbox.id, inbox.name)
             }
         } else if (e.type === "conversations") {
-            if (searchView && (e.folder || "") === "") {
-                // one frame per account in scope; same keyed merge as Threads.
-                // The daemon tags search results with an EMPTY folder (main.go's
-                // "search" case) — the only frame that has one, since a folder fetch
-                // is never issued without an id. The empty view id it used to imply
-                // is what `__search` replaced.
+            if (e.query !== undefined) {
+                // one frame per account in scope; same keyed merge as Threads
+                if (!searchView || e.id !== _searchId) return
                 const sacct = e.account || ""
                 if (sacct === "") return
+                const spaging = !!_pagingAccounts[sacct]
                 const sm = Object.assign({}, _convsByAccount)
-                sm[sacct] = e.items || []
+                sm[sacct] = spaging ? (sm[sacct] || []).concat(e.items || []) : (e.items || [])
                 _convsByAccount = sm
+                const sk = Object.assign({}, cursorByAccount); sk[sacct] = e.next || ""; cursorByAccount = sk
+                if (spaging) { const sp = Object.assign({}, _pagingAccounts); delete sp[sacct]; _pagingAccounts = sp }
                 loadingConvs = !_mergedResultsComplete()
                 _rebuildMerged()
                 return
@@ -1225,6 +1236,7 @@ Singleton {
                 }
             }
         } else if (e.type === "authRequired") {
+            if (_staleSearch(e)) return
             if (e.operation === "conversation" && e.id === openConvId
                     && e.account === (openConvAccount || currentAccount)) {
                 conversationLoading = false
@@ -1363,6 +1375,7 @@ Singleton {
         } else if (e.type === "toast") {
             // merged view: a provider failing (bad host, dead auth) toasts per
             // account — mark it and keep whatever else arrived, and stop waiting
+            if (_staleSearch(e)) return
             _listFailed(e.account, e.operation)
             if ((e.text || "").indexOf("mlqs send") === 0)
                 messages = messages.map(m => m.sending ? Object.assign({}, m, { sending: false, failed: true }) : m)

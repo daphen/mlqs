@@ -232,6 +232,8 @@ Rectangle {
 
         // pagination watches contentY so touchpad (native) scrolling loads too
         onContentYChanged: if (contentY + height > contentHeight - 800) Backend.loadMore()
+        // search pages are small, so a first page may not fill the view to scroll from
+        onContentHeightChanged: if (Backend.searchView && contentY + height > contentHeight - 800) Backend.loadMore()
 
         ScrollFeel { flick: list }
 
@@ -417,8 +419,9 @@ Rectangle {
 
     Text {
         anchors.centerIn: parent
+        objectName: "emptyState"
         visible: list.count === 0 && !Backend.loadingConvs
-        text: "empty"
+        text: !Backend.searchView ? "empty" : Backend.searchFailed ? "search failed — ⌃r to retry" : "no matches"
         color: Theme.fg_muted; font.family: Theme.fontFamily; font.pixelSize: 13
     }
 }

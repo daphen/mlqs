@@ -325,4 +325,6 @@ Notifications carry two actions: default = open the conversation,
   original in a browser.
 - `SLK_MEDIA_VIEWER` (optional): script handed image paths; falls back to
   xdg-open conventions.
+- `MLQS_HIDE_ON_BLUR=0` (optional): keep the window open when focus moves
+  away (default hides it). `q` still hides it.
 - Caches live in `~/.cache/mlqs/`, mail state in `~/.local/share/mlqs/`.

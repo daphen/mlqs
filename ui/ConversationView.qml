@@ -16,13 +16,49 @@ Rectangle {
         return Backend.messages.length > 0 ? Backend.messages[Backend.messages.length - 1] : null
     }
 
-    // the focused message when it carries an invite, else null. Uses the same
-    // focus resolution as focusedMsg (falls back to the newest message when
-    // nothing is explicitly focused), so `y` accepts an invite in a
-    // single-message email instead of dropping into yank mode.
+    // The focused actionable invite, else null. Uses focusedMsg's fallback to
+    // the newest message, so `y` accepts a single-message invite. .ics invites
+    // carry no meeting; cancelled or no-response-requested meetings get no RSVP.
     function inviteMsg() {
         const m = focusedMsg()
-        return (m && m.hasInvite) ? m : null
+        return (m && m.hasInvite && canRespond(m.meeting)) ? m : null
+    }
+    function canRespond(meeting) {
+        return !meeting || (!meeting.cancelled && meeting.responseNeeded)
+    }
+
+    function meetingState(meeting) {
+        if (!meeting) return ""
+        if (meeting.cancelled) return "Cancelled"
+        switch (meeting.response) {
+        case "accepted": return "Accepted"
+        case "tentative": return "Tentative"
+        case "declined": return "Declined"
+        case "needsAction": return meeting.responseNeeded ? "Awaiting response" : "No response requested"
+        default: return meeting.responseNeeded ? "" : "No response requested"
+        }
+    }
+
+    function meetingLine(meeting) {
+        if (!meeting || !meeting.start || !meeting.end) return "Invitation"
+        const start = new Date(meeting.start), end = new Date(meeting.end)
+        let line = Qt.formatDate(start, "ddd MMM d")
+        if (meeting.allDay) {
+            const days = Math.max(1, Math.round((end - start) / 86400000))
+            const last = new Date(start.getFullYear(), start.getMonth(), start.getDate() + days - 1)
+            line += days > 1 ? " – " + Qt.formatDate(last, "ddd MMM d") + " (" + days + " days)" : ", all day"
+        } else {
+            const mins = Math.max(0, Math.round((end - start) / 60000))
+            const duration = mins >= 60
+                ? Math.floor(mins / 60) + "h" + (mins % 60 ? " " + (mins % 60) + "m" : "")
+                : mins + "m"
+            line += ", " + Qt.formatTime(start, "hh:mm") + " (" + duration + ")"
+        }
+        if (meeting.conflictCount > 0)
+            line += "  ·  " + meeting.conflictCount + " conflict" + (meeting.conflictCount === 1 ? "" : "s")
+        const state = meetingState(meeting)
+        if (state !== "") line += "  ·  " + state
+        return line
     }
 
     // vim scrolloff, shared by cursor motions and read-mode hops
@@ -1148,7 +1184,10 @@ Rectangle {
                 // calendar invite: RSVP straight from the mail (⇧Y / m / n on
                 // the focused message do the same via keys)
                 Row {
+                    id: inviteRow
+                    width: parent.width
                     visible: modelData.hasInvite === true
+                    readonly property var msg: modelData
                     spacing: 8
                     Icon {
                         width: 14; height: 14
@@ -1157,36 +1196,103 @@ Rectangle {
                         color: Theme.fg_muted
                     }
                     Text {
+                        objectName: "inviteSummary"
+                        width: Math.max(0, Math.min(implicitWidth, inviteRow.width - 14 - inviteRow.spacing
+                            - (rsvpChips.width > 0 ? rsvpChips.width + inviteRow.spacing : 0)))
                         anchors.verticalCenter: parent.verticalCenter
-                        text: "Invitation"
+                        text: cv.meetingLine(modelData.meeting)
                         color: Theme.fg_secondary
                         font.family: Theme.fontFamily; font.pixelSize: 12; font.weight: 500
+                        elide: Text.ElideRight
                     }
-                    Repeater {
-                        model: [
-                            { label: "accept", status: "accepted", cap: "⇧Y" },
-                            { label: "maybe", status: "tentative", cap: "m" },
-                            { label: "decline", status: "declined", cap: "n" }
-                        ]
-                        Rectangle {
-                            required property var modelData
-                            readonly property string msgId: parent.parent.parent.modelData.id
-                            height: 22; radius: 11
-                            width: rsvpLbl.implicitWidth + 22
-                            anchors.verticalCenter: parent.verticalCenter
-                            color: rsvpHov.hovered ? Qt.rgba(Theme.fg.r, Theme.fg.g, Theme.fg.b, 0.08)
-                                 : Theme.mode === "light" ? Theme.bg : Theme.surface2
-                            border.width: 1; border.color: Theme.hairline
-                            HoverHandler { id: rsvpHov; cursorShape: Qt.PointingHandCursor }
-                            Text {
-                                id: rsvpLbl
-                                anchors.centerIn: parent
-                                text: modelData.cap + "  " + modelData.label
-                                color: Theme.fg
-                                font.family: Theme.fontFamily; font.pixelSize: 11; font.weight: 500
+                    Row {
+                        id: rsvpChips
+                        anchors.verticalCenter: parent.verticalCenter
+                        spacing: inviteRow.spacing
+                        Repeater {
+                            model: cv.canRespond(inviteRow.msg.meeting) ? [
+                                { label: "accept", status: "accepted", cap: "⇧Y" },
+                                { label: "maybe", status: "tentative", cap: "m" },
+                                { label: "decline", status: "declined", cap: "n" }
+                            ] : []
+                            Rectangle {
+                                required property var modelData
+                                objectName: "rsvpChip"
+                                readonly property string msgId: inviteRow.msg.id
+                                readonly property string eventId: inviteRow.msg.meeting ? inviteRow.msg.meeting.eventId : ""
+                                height: 22; radius: 11
+                                width: rsvpLbl.implicitWidth + 22
+                                anchors.verticalCenter: parent.verticalCenter
+                                color: rsvpHov.hovered ? Qt.rgba(Theme.fg.r, Theme.fg.g, Theme.fg.b, 0.08)
+                                     : Theme.mode === "light" ? Theme.bg : Theme.surface2
+                                border.width: 1; border.color: Theme.hairline
+                                HoverHandler { id: rsvpHov; cursorShape: Qt.PointingHandCursor }
+                                Text {
+                                    id: rsvpLbl
+                                    anchors.centerIn: parent
+                                    text: modelData.cap + "  " + modelData.label
+                                    color: Theme.fg
+                                    font.family: Theme.fontFamily; font.pixelSize: 11; font.weight: 500
+                                }
+                                TapHandler { onTapped: Backend.rsvpMail(msgId, modelData.status, eventId) }
                             }
-                            TapHandler { onTapped: Backend.rsvpMail(msgId, modelData.status) }
                         }
+                    }
+                }
+
+                Row {
+                    id: locationRow
+                    width: parent.width
+                    visible: modelData.hasInvite === true && modelData.meeting
+                    spacing: 8
+                    Icon {
+                        width: 14; height: 14
+                        anchors.verticalCenter: parent.verticalCenter
+                        name: "location-2"
+                        color: Theme.fg_muted
+                    }
+                    Text {
+                        width: Math.max(0, locationRow.width - 14 - locationRow.spacing)
+                        anchors.verticalCenter: parent.verticalCenter
+                        text: modelData.meeting && (modelData.meeting.location || "").trim() !== ""
+                            ? modelData.meeting.location : "No location"
+                        color: Theme.fg_muted
+                        font.family: Theme.fontFamily; font.pixelSize: 12
+                        elide: Text.ElideRight
+                    }
+                }
+
+                Rectangle {
+                    visible: modelData.hasInvite === true && modelData.meeting
+                        && (modelData.meeting.eventId || modelData.meeting.iCalUid)
+                    height: 24; radius: 12
+                    width: showCalRow.implicitWidth + 20
+                    color: showCalHov.hovered ? Theme.hover : Theme.surface2
+                    border.width: 1; border.color: Theme.hairline
+                    HoverHandler { id: showCalHov; cursorShape: Qt.PointingHandCursor }
+                    Row {
+                        id: showCalRow
+                        anchors.centerIn: parent
+                        spacing: 6
+                        KeyCap {
+                            anchors.verticalCenter: parent.verticalCenter
+                            small: true; ghost: true; text: "c"
+                        }
+                        Icon {
+                            width: 13; height: 13
+                            anchors.verticalCenter: parent.verticalCenter
+                            name: "calendar-days"
+                            color: Theme.fg_muted
+                        }
+                        Text {
+                            anchors.verticalCenter: parent.verticalCenter
+                            text: "Show in calendar"
+                            color: Theme.fg
+                            font.family: Theme.fontFamily; font.pixelSize: 11; font.weight: 500
+                        }
+                    }
+                    TapHandler {
+                        onTapped: Backend.showMeetingInCalendar(modelData.meeting, Backend.openConvAccount)
                     }
                 }
 

@@ -79,6 +79,8 @@ Singleton {
     property bool loadingConvs: false
     property var messages: []
     property string openConvId: ""
+    // shared-mailbox threads (daemon-namespaced ids) can be forwarded but not replied to
+    readonly property bool openConvShared: openConvId.indexOf("shared:") === 0
     property string openConvSubject: ""
 
     // flat display row for the ListModel (nested arrays don't survive it)

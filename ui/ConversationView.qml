@@ -39,11 +39,18 @@ Rectangle {
     function meetingLine(meeting) {
         if (!meeting || !meeting.start || !meeting.end) return "Invitation"
         const start = new Date(meeting.start), end = new Date(meeting.end)
-        const mins = Math.max(0, Math.round((end - start) / 60000))
-        const duration = mins >= 60
-            ? Math.floor(mins / 60) + "h" + (mins % 60 ? " " + (mins % 60) + "m" : "")
-            : mins + "m"
-        let line = Qt.formatDate(start, "ddd MMM d") + ", " + Qt.formatTime(start, "hh:mm") + " (" + duration + ")"
+        let line = Qt.formatDate(start, "ddd MMM d")
+        if (meeting.allDay) {
+            const days = Math.max(1, Math.round((end - start) / 86400000))
+            const last = new Date(start.getFullYear(), start.getMonth(), start.getDate() + days - 1)
+            line += days > 1 ? " – " + Qt.formatDate(last, "ddd MMM d") + " (" + days + " days)" : ", all day"
+        } else {
+            const mins = Math.max(0, Math.round((end - start) / 60000))
+            const duration = mins >= 60
+                ? Math.floor(mins / 60) + "h" + (mins % 60 ? " " + (mins % 60) + "m" : "")
+                : mins + "m"
+            line += ", " + Qt.formatTime(start, "hh:mm") + " (" + duration + ")"
+        }
         if (meeting.conflictCount > 0)
             line += "  ·  " + meeting.conflictCount + " conflict" + (meeting.conflictCount === 1 ? "" : "s")
         const state = meetingState(meeting)

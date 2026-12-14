@@ -397,9 +397,12 @@ func (c *Client) GetConversation(ctx context.Context, id string) ([]provider.Mes
 				ev := detail.Event
 				meeting := &provider.Meeting{
 					EventID: ev.ID, ICalUID: ev.ICalUID,
-					Start: ev.Start.parse(), End: ev.End.parse(),
+					Start: ev.Start.parse(), End: ev.End.parse(), AllDay: ev.IsAllDay,
 					ResponseNeeded: detail.ResponseRequested,
 					Cancelled:      ev.IsCancelled,
+				}
+				if ev.IsAllDay {
+					meeting.Start, meeting.End = ev.Start.day(), ev.End.day()
 				}
 				if ev.Location != nil {
 					meeting.Location = ev.Location.DisplayName
@@ -414,7 +417,7 @@ func (c *Client) GetConversation(ctx context.Context, id string) ([]provider.Mes
 					meeting.JoinURL = ev.OnlineMeetingURL
 				}
 				if !ev.IsCancelled {
-					meeting.ConflictCount = c.conflictCount(ctx, *ev)
+					meeting.ConflictCount = c.conflictCount(ctx, *ev, meeting.Start, meeting.End)
 				}
 				pm.Meeting = meeting
 			}
@@ -730,6 +733,15 @@ func (t apiCalTime) parse() time.Time {
 	return ts.Local()
 }
 
+// day keeps an all-day event's calendar date in every viewer zone.
+func (t apiCalTime) day() time.Time {
+	d, err := time.ParseInLocation("2006-01-02", t.DateTime[:min(10, len(t.DateTime))], time.Local)
+	if err != nil {
+		return time.Time{}
+	}
+	return d
+}
+
 type apiEvent struct {
 	ID            string     `json:"id"`
 	Subject       string     `json:"subject"`
@@ -840,8 +852,7 @@ func (c *Client) Calendars(ctx context.Context) ([]provider.Calendar, error) {
 
 const eventSelect = "id,subject,start,end,isAllDay,isCancelled,webLink,iCalUId,onlineMeeting,onlineMeetingUrl,location,organizer,attendees,responseStatus,bodyPreview,showAs"
 
-func (c *Client) conflictCount(ctx context.Context, invite apiEvent) int {
-	start, end := invite.Start.parse(), invite.End.parse()
+func (c *Client) conflictCount(ctx context.Context, invite apiEvent, start, end time.Time) int {
 	if start.IsZero() || end.IsZero() || !end.After(start) {
 		return 0
 	}

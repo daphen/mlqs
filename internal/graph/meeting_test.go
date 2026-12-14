@@ -85,7 +85,7 @@ func TestGetConversationExpandsEventMessageAndCountsConflicts(t *testing.T) {
 		t.Fatalf("expected one meeting message, got %#v", messages)
 	}
 	meeting := messages[0].Meeting
-	if meeting.EventID != "event-1" || meeting.ICalUID != "invite-uid" {
+	if meeting.EventID != "event-1" || meeting.ICalUID != "invite-uid" || meeting.AllDay {
 		t.Fatalf("wrong event identity: %#v", meeting)
 	}
 	if got := meeting.End.Sub(meeting.Start).Minutes(); got != 90 {
@@ -125,5 +125,36 @@ func TestGetConversationConvertsOrganizerWindowsZones(t *testing.T) {
 		if got := messages[0].Meeting.Start.UTC().Format(time.RFC3339); got != want || queried != want {
 			t.Errorf("%s: start %s, conflict query %s, want %s", zone, got, queried, want)
 		}
+	}
+}
+
+// An all-day invite is a calendar date, not a midnight in the organizer's
+// zone: a Tokyo viewer of a Pacific all-day meeting still sees Sep 1-2.
+func TestGetConversationKeepsAllDayDates(t *testing.T) {
+	tokyo, err := time.LoadLocation("Asia/Tokyo")
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := time.Local
+	time.Local = tokyo
+	t.Cleanup(func() { time.Local = old })
+
+	client, _ := fakeInviteGraph(t, 1, `{"id":"event-1","isAllDay":true,
+		"start":{"dateTime":"2026-09-01T00:00:00.0000000","timeZone":"Pacific Standard Time"},
+		"end":{"dateTime":"2026-09-03T00:00:00.0000000","timeZone":"Pacific Standard Time"}}`,
+		func(q url.Values) string {
+			if got := q.Get("startDateTime"); got != "2026-08-31T15:00:00Z" {
+				t.Errorf("conflict query start = %q, want the viewer's Sep 1 midnight", got)
+			}
+			return `{"value":[]}`
+		})
+	messages, err := client.GetConversation(context.Background(), "conversation-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := messages[0].Meeting
+	if !m.AllDay || m.Start.Format(time.RFC3339) != "2026-09-01T00:00:00+09:00" ||
+		m.End.Format(time.RFC3339) != "2026-09-03T00:00:00+09:00" {
+		t.Fatalf("all-day meeting = %v %s..%s", m.AllDay, m.Start, m.End)
 	}
 }

@@ -40,6 +40,7 @@ type Meeting struct {
 	ICalUID        string    `json:"iCalUid"`
 	Start          time.Time `json:"start"`
 	End            time.Time `json:"end"`
+	AllDay         bool      `json:"allDay"`
 	Location       string    `json:"location"`
 	Response       string    `json:"response"`
 	ResponseNeeded bool      `json:"responseNeeded"`

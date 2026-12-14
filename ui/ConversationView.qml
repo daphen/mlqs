@@ -16,12 +16,15 @@ Rectangle {
         return Backend.messages.length > 0 ? Backend.messages[Backend.messages.length - 1] : null
     }
 
-    // The focused actionable invite, else null. Cancelled meetings and invites
-    // where the organizer requested no response must not expose RSVP shortcuts.
+    // The focused actionable invite, else null. Uses focusedMsg's fallback to
+    // the newest message, so `y` accepts a single-message invite. .ics invites
+    // carry no meeting; cancelled or no-response-requested meetings get no RSVP.
     function inviteMsg() {
         const m = focusedMsg()
-        return (m && m.hasInvite && m.meeting && !m.meeting.cancelled
-                && m.meeting.responseNeeded) ? m : null
+        return (m && m.hasInvite && canRespond(m.meeting)) ? m : null
+    }
+    function canRespond(meeting) {
+        return !meeting || (!meeting.cancelled && meeting.responseNeeded)
     }
 
     function meetingState(meeting) {
@@ -1178,9 +1181,9 @@ Rectangle {
                 // the focused message do the same via keys)
                 Row {
                     id: inviteRow
+                    width: parent.width
                     visible: modelData.hasInvite === true
-                    readonly property var meeting: modelData.meeting
-                    readonly property bool canRespond: meeting && !meeting.cancelled && meeting.responseNeeded
+                    readonly property var msg: modelData
                     spacing: 8
                     Icon {
                         width: 14; height: 14
@@ -1189,37 +1192,46 @@ Rectangle {
                         color: Theme.fg_muted
                     }
                     Text {
+                        objectName: "inviteSummary"
+                        width: Math.max(0, Math.min(implicitWidth, inviteRow.width - 14 - inviteRow.spacing
+                            - (rsvpChips.width > 0 ? rsvpChips.width + inviteRow.spacing : 0)))
                         anchors.verticalCenter: parent.verticalCenter
                         text: cv.meetingLine(modelData.meeting)
                         color: Theme.fg_secondary
                         font.family: Theme.fontFamily; font.pixelSize: 12; font.weight: 500
+                        elide: Text.ElideRight
                     }
-                    Repeater {
-                        model: inviteRow.canRespond ? [
-                            { label: "accept", status: "accepted", cap: "⇧Y" },
-                            { label: "maybe", status: "tentative", cap: "m" },
-                            { label: "decline", status: "declined", cap: "n" }
-                        ] : []
-                        Rectangle {
-                            required property var modelData
-                            readonly property string msgId: parent.parent.parent.modelData.id
-                            readonly property string eventId: parent.parent.parent.modelData.meeting
-                                ? parent.parent.parent.modelData.meeting.eventId : ""
-                            height: 22; radius: 11
-                            width: rsvpLbl.implicitWidth + 22
-                            anchors.verticalCenter: parent.verticalCenter
-                            color: rsvpHov.hovered ? Qt.rgba(Theme.fg.r, Theme.fg.g, Theme.fg.b, 0.08)
-                                 : Theme.mode === "light" ? Theme.bg : Theme.surface2
-                            border.width: 1; border.color: Theme.hairline
-                            HoverHandler { id: rsvpHov; cursorShape: Qt.PointingHandCursor }
-                            Text {
-                                id: rsvpLbl
-                                anchors.centerIn: parent
-                                text: modelData.cap + "  " + modelData.label
-                                color: Theme.fg
-                                font.family: Theme.fontFamily; font.pixelSize: 11; font.weight: 500
+                    Row {
+                        id: rsvpChips
+                        anchors.verticalCenter: parent.verticalCenter
+                        spacing: inviteRow.spacing
+                        Repeater {
+                            model: cv.canRespond(inviteRow.msg.meeting) ? [
+                                { label: "accept", status: "accepted", cap: "⇧Y" },
+                                { label: "maybe", status: "tentative", cap: "m" },
+                                { label: "decline", status: "declined", cap: "n" }
+                            ] : []
+                            Rectangle {
+                                required property var modelData
+                                objectName: "rsvpChip"
+                                readonly property string msgId: inviteRow.msg.id
+                                readonly property string eventId: inviteRow.msg.meeting ? inviteRow.msg.meeting.eventId : ""
+                                height: 22; radius: 11
+                                width: rsvpLbl.implicitWidth + 22
+                                anchors.verticalCenter: parent.verticalCenter
+                                color: rsvpHov.hovered ? Qt.rgba(Theme.fg.r, Theme.fg.g, Theme.fg.b, 0.08)
+                                     : Theme.mode === "light" ? Theme.bg : Theme.surface2
+                                border.width: 1; border.color: Theme.hairline
+                                HoverHandler { id: rsvpHov; cursorShape: Qt.PointingHandCursor }
+                                Text {
+                                    id: rsvpLbl
+                                    anchors.centerIn: parent
+                                    text: modelData.cap + "  " + modelData.label
+                                    color: Theme.fg
+                                    font.family: Theme.fontFamily; font.pixelSize: 11; font.weight: 500
+                                }
+                                TapHandler { onTapped: Backend.rsvpMail(msgId, modelData.status, eventId) }
                             }
-                            TapHandler { onTapped: Backend.rsvpMail(msgId, modelData.status, eventId) }
                         }
                     }
                 }

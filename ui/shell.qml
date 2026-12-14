@@ -610,7 +610,7 @@ FloatingWindow {
                 const shifted = e.modifiers & Qt.ShiftModifier
                 // c also works on invites without RSVP (cancelled, no response requested)
                 const fm = conv.focusedMsg()
-                if (!shifted && e.key === Qt.Key_C && fm && fm.hasInvite && fm.meeting
+                if (!shifted && e.key === Qt.Key_C && fm && fm.hasInvite && fm.meeting && !Backend.openConvShared
                         && (fm.meeting.eventId || fm.meeting.iCalUid)) {
                     Backend.showMeetingInCalendar(fm.meeting, Backend.openConvAccount)
                     e.accepted = true; return

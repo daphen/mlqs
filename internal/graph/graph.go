@@ -494,7 +494,7 @@ func (c *Client) GetConversation(ctx context.Context, id string) ([]provider.Mes
 		if strings.EqualFold(m.ODataType, "#microsoft.graph.eventMessageRequest") {
 			var detail apiMessage
 			q := url.Values{"$expand": {"microsoft.graph.eventMessage/event"}}
-			if err := c.do(ctx, "GET", "/me/messages/"+url.PathEscape(m.ID), q, nil, &detail); err != nil {
+			if err := c.do(ctx, "GET", base+"/messages/"+url.PathEscape(m.ID), q, nil, &detail); err != nil {
 				debuglog.API("graph event message %s: %v", m.ID, err)
 			} else if detail.Event != nil {
 				ev := detail.Event
@@ -521,7 +521,8 @@ func (c *Client) GetConversation(ctx context.Context, id string) ([]provider.Mes
 				}
 				if n, ok := conflicts[ev.ID]; ok {
 					meeting.ConflictCount = n
-				} else if !ev.IsCancelled {
+				} else if !ev.IsCancelled && addr == "" {
+					// a shared mailbox's meeting isn't on the user's calendar
 					meeting.ConflictCount = c.conflictCount(ctx, *ev, meeting.Start, meeting.End)
 					conflicts[ev.ID] = meeting.ConflictCount
 				}

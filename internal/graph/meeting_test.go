@@ -177,3 +177,35 @@ func TestGetConversationQueriesConflictsOncePerEvent(t *testing.T) {
 		t.Fatalf("calls = %v, want 3 expands and 1 calendarView", calls)
 	}
 }
+
+func TestSharedInviteExpandsInSharedMailboxWithoutPersonalConflicts(t *testing.T) {
+	var paths []string
+	client := &Client{
+		wellKnown: map[string]string{},
+		hc: &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			paths = append(paths, r.URL.Path)
+			switch r.URL.Path {
+			case "/v1.0/users/support@example.test/messages":
+				return jsonResponse(`{"value":[{"@odata.type":"#microsoft.graph.eventMessageRequest",
+					"id":"M1","conversationId":"C1","subject":"Meeting","receivedDateTime":"2026-08-19T11:40:14Z"}]}`), nil
+			case "/v1.0/users/support@example.test/messages/M1":
+				return jsonResponse(`{"responseRequested":true,"event":{"id":"E1","iCalUId":"uid-1",
+					"start":{"dateTime":"2026-09-01T13:00:00","timeZone":"UTC"},
+					"end":{"dateTime":"2026-09-01T14:00:00","timeZone":"UTC"}}}`), nil
+			default:
+				t.Errorf("shared invite reached %s", r.URL.Path)
+				return jsonResponse(`{}`), nil
+			}
+		})},
+	}
+	msgs, err := client.GetConversation(context.Background(), wrapID("support@example.test", "C1"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(msgs) != 1 || msgs[0].Meeting == nil || msgs[0].Meeting.EventID != "E1" {
+		t.Fatalf("shared invite not expanded: %+v (requests %v)", msgs, paths)
+	}
+	if msgs[0].Meeting.ConflictCount != 0 {
+		t.Fatalf("shared invite counted conflicts against the personal calendar")
+	}
+}

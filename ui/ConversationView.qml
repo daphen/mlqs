@@ -23,8 +23,9 @@ Rectangle {
         const m = focusedMsg()
         return (m && m.hasInvite && canRespond(m.meeting)) ? m : null
     }
+    // a shared mailbox's meeting isn't on the user's calendar: no RSVP, no calendar jump
     function canRespond(meeting) {
-        return !meeting || (!meeting.cancelled && meeting.responseNeeded)
+        return !Backend.openConvShared && (!meeting || (!meeting.cancelled && meeting.responseNeeded))
     }
 
     function meetingState(meeting) {
@@ -1263,7 +1264,7 @@ Rectangle {
                 }
 
                 Rectangle {
-                    visible: modelData.hasInvite === true && modelData.meeting
+                    visible: modelData.hasInvite === true && modelData.meeting && !Backend.openConvShared
                         && (modelData.meeting.eventId || modelData.meeting.iCalUid)
                     height: 24; radius: 12
                     width: showCalRow.implicitWidth + 20

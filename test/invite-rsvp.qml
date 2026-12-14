@@ -97,7 +97,19 @@ ShellRoot {
                 test.check(test.summary().text === "Tue Sep 1 – Thu Sep 3 (3 days)  ·  No response requested",
                     "multi-day summary: " + test.summary().text)
                 test.check(test.chips().length === 0, "no-response-requested meeting shows chips")
-                console.log("PASS: invite RSVP for .ics and Graph meetings, cancelled/all-day/narrow pane (TZ " + (Quickshell.env("TZ") || "local") + ")")
+                // shared mailbox: its meeting isn't on the user's calendar, so no RSVP and no jump
+                test.open("shared:support@example.test:C9", { meeting: { eventId: "ev-5", iCalUid: "uid-5",
+                    start: "2026-09-01T11:00:00Z", end: "2026-09-01T12:00:00Z", response: "needsAction", responseNeeded: true } })
+            } else if (p === 11) {
+                test.check(test.chips().length === 0, "shared invite shows " + test.chips().length + " RSVP chips")
+                test.check(!test.find(mlqs.contentItem, i => i.text === "Show in calendar" && i.visible), "shared invite offers Show in calendar")
+                input.keyClick(Qt.Key_Y, Qt.ShiftModifier, 0)
+                input.keyClick(Qt.Key_N, Qt.NoModifier, 0)
+                input.keyClick(Qt.Key_C, Qt.NoModifier, 0)
+            } else if (p === 12) {
+                test.check(test.rsvps().length === 3, "shared invite sent " + JSON.stringify(test.rsvps().slice(3)))
+                test.check(Backend.currentFolderId !== "__calendar", "c on a shared invite jumped to the personal calendar")
+                console.log("PASS: invite RSVP for .ics and Graph meetings, cancelled/all-day/narrow pane/shared mailbox (TZ " + (Quickshell.env("TZ") || "local") + ")")
                 Qt.quit()
             }
         }

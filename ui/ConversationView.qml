@@ -126,7 +126,11 @@ Rectangle {
         if (!t || !t.from) return ""
         return t.from.name || t.from.email || ""
     }
-    function focusReply() { replyInput.forceActiveFocus() }
+    function sharedReplyRefused() {
+        if (Backend.openConvShared) Backend.toast("can't reply from a shared mailbox — Shift+F forwards")
+        return Backend.openConvShared
+    }
+    function focusReply() { if (!sharedReplyRefused()) replyInput.forceActiveFocus() }
     function replyToFocused() {
         const m = Backend.messages[list.currentIndex]
         if (!m || m.local) return
@@ -179,7 +183,7 @@ Rectangle {
     }
     function sendReply() {
         const text = replyInput.text.trim()
-        if (text === "") return
+        if (text === "" || sharedReplyRefused()) return
         const t = targetMsg()
         if (!t) return
         const r = computeRecipients(cv.replyAll)
@@ -1852,7 +1856,9 @@ Rectangle {
                     cursorDelegate: Rectangle { width: 2; radius: 1; color: Theme.cursor; opacity: replyInput.cursorVisible ? 1 : 0 }
                     font.family: Theme.fontFamily; font.hintingPreference: Font.PreferNoHinting
                     font.pixelSize: 14
-                    placeholderText: "Reply to " + cv.replyTargetName() + "…"
+                    activeFocusOnPress: !Backend.openConvShared
+                    placeholderText: Backend.openConvShared ? "Replies from a shared mailbox aren't supported — Shift+F forwards"
+                                                            : "Reply to " + cv.replyTargetName() + "…"
                     placeholderTextColor: Theme.fg_muted
                     background: null
                     Keys.onPressed: e => {

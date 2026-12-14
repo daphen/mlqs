@@ -76,7 +76,8 @@ func convAddrs(c provider.Conversation) []config.Address {
 }
 
 func (d *daemon) hidden(rules []config.Rule, c provider.Conversation) bool {
-	return len(rules) > 0 && config.MatchAny(rules, convAddrs(c), c.Subject)
+	// personal rules never touch shared-mailbox mail: hiding it would auto-mark it read for every delegate
+	return len(rules) > 0 && !graph.IsShared(c.ID) && config.MatchAny(rules, convAddrs(c), c.Subject)
 }
 
 // applyRules drops hidden conversations. keepHidden inverts it, which is how the
@@ -1487,6 +1488,11 @@ func (d *daemon) handle(conn net.Conn, cmd command) {
 			fail(fmt.Errorf("no calendar client"))
 			return
 		}
+		if graph.IsShared(cmd.Conv) {
+			// the UID would resolve on the user's own calendar, not the shared mailbox's
+			fail(fmt.Errorf("RSVP from a shared mailbox is not supported"))
+			return
+		}
 		msgs, err := p.GetConversation(ctx, cmd.Conv)
 		if err != nil {
 			fail(err)
@@ -1928,6 +1934,7 @@ func main() {
 				continue
 			}
 			g := graph.New(ctx, ts)
+			g.SharedMailboxes = a.SharedMailboxes
 			d.providers[a.Name] = g
 			d.cals[a.Name] = g
 			log.Printf("account %s (%s, outlook) ready", a.Name, a.Email)

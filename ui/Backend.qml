@@ -1052,6 +1052,9 @@ Singleton {
     property int _searchSeq: 0
     property string _searchId: ""
     property bool searchFailed: false
+    // IMAP search has no cursor: Inbox only, newest 50 per account. Say so rather than imply a full answer.
+    readonly property bool searchBounded: searchView
+        && workspaces.some(w => w.vendor === "imap" && (accountFilter === "" || w.id === accountFilter))
     function _staleSearch(e) { return e.operation === "search" && e.id !== _searchId }
 
     // Search follows the account scope, same fan-out as Threads. It is a real view

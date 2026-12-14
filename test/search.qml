@@ -29,6 +29,11 @@ ShellRoot {
         const t = find(root(), it => it.objectName === "emptyState" || it.text === "empty")
         return t && t.visible ? t.text : ""
     }
+    function notice() {
+        const t = find(root(), it => it.objectName === "searchBoundNotice")
+        return t && t.visible && !t.truncated ? t.text : ""
+    }
+    function count(prefix) { return rows().split(",").filter(r => r.indexOf(prefix) === 0).length }
     function banner() { return find(root(), it => it.objectName === "authBanner") }
     function rows() {
         const out = []
@@ -47,7 +52,7 @@ ShellRoot {
         s("boot", () => root().Window.window.requestActivate(),
           () => root().Window.window.active && idle() && rows() === "home-inbox,work-inbox", () => {}),
         s("B before A", () => { search("slowA"); search("fastB") },
-          () => idle() && rows() !== "", () => check(rows() === "home-fastB,work-fastB", "rows " + rows())),
+          () => idle() && rows() !== "", () => check(rows() === "home-fastB,work-fastB" && notice() === "", "rows " + rows() + " notice '" + notice() + "'")),
         s("late A dropped", () => {}, () => true,
           () => check(rows() === "home-fastB,work-fastB" && idle(), "rows " + rows()), 1100),
         s("A-B-A", () => { test.sawB = false; search("slowA"); search("fastB"); search("slowA") },
@@ -82,7 +87,8 @@ ShellRoot {
         s("boot", () => root().Window.window.requestActivate(),
           () => root().Window.window.active && idle() && rows() === "imap-inbox,pagedA-inbox,pagedB-inbox", () => {}),
         s("first pages paint", () => search("q"), () => idle() && rows() !== "",
-          () => check(has("pagedA-q-00") && has("pagedB-q-00") && has("imap-q"), "rows " + rows())),
+          () => check(has("pagedA-q-00") && has("pagedB-q-00") && has("imap-q") && notice().indexOf("up to 50") >= 0,
+                      "rows " + rows() + " notice '" + notice() + "'")),
         s("fills the view unasked", () => {}, () => Backend.convs.count > 21 && !paging(),
           () => check(dupes() === 0, "dupes " + dupes()), 600),
         s("j pages to the end", () => {}, () => { key(Qt.Key_J); return Backend.convs.count === 51 && !paging() },
@@ -96,7 +102,24 @@ ShellRoot {
         s("scoped page failure", () => { Backend.selectAccount("pagedA"); search("fail") },
           () => idle() && Backend.convs.count === 10 && !paging(), () => {}, 1000),
         s("scoped pages to the end", () => search("q"), () => { key(Qt.Key_J); return Backend.convs.count === 25 && !paging() },
-          () => check(dupes() === 0 && rows().indexOf("pagedB") < 0, "rows " + rows())),
+          () => check(dupes() === 0 && rows().indexOf("pagedB") < 0 && notice() === "", "rows " + rows() + " notice '" + notice() + "'")),
+        // IMAP has no cursor: 51 matches come back as 50, so the bound must stay on screen
+        s("IMAP 51 matches", () => { Backend.selectUnified(); search("many51") },
+          () => { key(Qt.Key_J); return idle() && Backend.convs.count === 100 && !paging() },
+          () => check(count("imap-many51-") === 50 && count("pagedA-many51-") === 25 && count("pagedB-many51-") === 25
+                      && notice().indexOf("Inbox only") >= 0, "imap " + count("imap-many51-") + " notice '" + notice() + "'"), 600),
+        s("IMAP exactly 50", () => search("many50"), () => { key(Qt.Key_J); return idle() && Backend.convs.count === 100 && !paging() },
+          () => check(count("imap-many50-") === 50 && notice() !== "", "notice '" + notice() + "'"), 600),
+        s("IMAP scope failure", () => search("fail"), idle,
+          () => check(Backend.convs.count === 20 && emptyText() === "" && notice() !== "", "rows " + Backend.convs.count), 1000),
+        s("IMAP-only scope", () => { Backend.selectAccount("imap"); search("many51") }, () => idle() && rows() !== "",
+          () => check(Backend.convs.count === 50 && notice() !== "", "rows " + Backend.convs.count + " notice '" + notice() + "'")),
+        s("IMAP-only no matches", () => search("none"), idle,
+          () => check(emptyText() === "no matches" && notice() !== "", "empty '" + emptyText() + "' notice '" + notice() + "'")),
+        s("IMAP-only failure", () => search("fail"), idle,
+          () => check(rows() === "" && emptyText().indexOf("failed") >= 0 && notice() !== "", "empty '" + emptyText() + "'")),
+        s("notice leaves with search", () => { field().forceActiveFocus(); key(Qt.Key_Escape) }, () => !Backend.searchView && idle(),
+          () => check(notice() === "", "notice '" + notice() + "'")),
     ] : scenario === "ghost" ? [
         s("boot with unauthorized account", () => {}, () => idle() && rows() === "work-inbox", () => {}),
         s("search all", () => search("slowA"), () => idle() && rows() !== "",

@@ -58,12 +58,23 @@ Rectangle {
         function onCurrentFolderIdChanged() { list.currentIndex = 0; idx.visualEnd() }
     }
 
+    Text {
+        id: boundNotice
+        objectName: "searchBoundNotice"
+        visible: Backend.searchBounded
+        anchors { top: header.bottom; left: parent.left; right: parent.right; leftMargin: 22; rightMargin: 22 }
+        height: visible ? implicitHeight + 4 : 0
+        text: "IMAP searches Inbox only, up to 50 results per account — refine your query"
+        wrapMode: Text.WordWrap
+        color: Theme.fg_muted; font.family: Theme.fontFamily; font.pixelSize: 11
+    }
+
     // declared before the header so Tab reaches its actions before the search field
     Rectangle {
         id: authBanner
         objectName: "authBanner"
         visible: Backend.authRequiredAccount !== ""
-        anchors { top: header.bottom; left: parent.left; right: parent.right
+        anchors { top: boundNotice.bottom; left: parent.left; right: parent.right
                   leftMargin: 8; rightMargin: 14 }
         height: visible ? 40 : 0
         radius: 8

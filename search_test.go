@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -23,7 +24,8 @@ import (
 
 // searchFake answers by query: "slow…" waits 700ms, "fail…" errors, "partial"
 // errors only on home, "expired" is an expired session on home, "flaky" fails
-// its first call per account, "none" matches nothing.
+// its first call per account, "none" matches nothing, "many<N>" has N matches
+// and returns at most limit of them, like the real IMAP Search.
 type searchFake struct {
 	provider.Provider
 	account  string
@@ -32,7 +34,7 @@ type searchFake struct {
 	canceled int
 }
 
-func (p *searchFake) Search(ctx context.Context, q string, _ int) (provider.Page, error) {
+func (p *searchFake) Search(ctx context.Context, q string, limit int) (provider.Page, error) {
 	p.mu.Lock()
 	if p.calls == nil {
 		p.calls = map[string]int{}
@@ -57,6 +59,13 @@ func (p *searchFake) Search(ctx context.Context, q string, _ int) (provider.Page
 		return provider.Page{}, &oauth2.RetrieveError{ErrorCode: "invalid_grant"}
 	case q == "none":
 		return provider.Page{}, nil
+	case strings.HasPrefix(q, "many"):
+		n, _ := strconv.Atoi(strings.TrimPrefix(q, "many"))
+		var page provider.Page
+		for i := range min(n, limit) {
+			page.Conversations = append(page.Conversations, fakeConv(fmt.Sprintf("%s-%s-%02d", p.account, q, i)))
+		}
+		return page, nil
 	}
 	return provider.Page{Conversations: []provider.Conversation{fakeConv(p.account + "-" + q)}, NextCursor: "more"}, nil
 }
@@ -121,7 +130,11 @@ func searchDaemon(t *testing.T, accounts ...string) (*daemon, map[string]*search
 	d := &daemon{cfg: &config.Config{}, db: db, providers: map[string]provider.Provider{}, conns: map[net.Conn]struct{}{}}
 	fakes := map[string]*searchFake{}
 	for _, a := range accounts {
-		d.cfg.Accounts = append(d.cfg.Accounts, config.Account{Name: a})
+		vendor := "gmail"
+		if strings.HasPrefix(a, "imap") {
+			vendor = "imap"
+		}
+		d.cfg.Accounts = append(d.cfg.Accounts, config.Account{Name: a, Vendor: vendor})
 		if a != "ghost" { // configured but never authorized
 			fakes[a] = &searchFake{account: a}
 			d.providers[a] = fakes[a]

@@ -224,6 +224,11 @@ trash → `\Trash`, star → the `\Flagged` keyword, read → `\Seen`. Sends
 are `APPEND`ed to the `\Sent` folder. Reply threading is set via
 `In-Reply-To`/`References`.
 
+Search on an IMAP account looks in the Inbox only and returns at most the
+50 newest matching conversations (no paging). Whenever an IMAP account is
+in the search scope the results say so; refine the query to reach older
+mail. Gmail and Outlook search all mail and page as you scroll.
+
 `THREAD=REFERENCES` is RFC-5256, whose final step merges by subject when
 messages carry no `References` — so a run of identically-subjected bulk mail
 (receipts, notifications) collapses into one conversation. By default the

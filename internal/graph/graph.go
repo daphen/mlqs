@@ -77,6 +77,12 @@ func userBase(addr string) string {
 	return "/users/" + url.PathEscape(addr)
 }
 
+// IsShared reports whether a provider-facing id lives in a shared mailbox.
+func IsShared(id string) bool {
+	addr, _ := mailbox(id)
+	return addr != ""
+}
+
 func wrapID(addr, id string) string {
 	if addr == "" || id == "" {
 		return id

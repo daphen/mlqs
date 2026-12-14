@@ -76,7 +76,8 @@ func convAddrs(c provider.Conversation) []config.Address {
 }
 
 func (d *daemon) hidden(rules []config.Rule, c provider.Conversation) bool {
-	return len(rules) > 0 && config.MatchAny(rules, convAddrs(c), c.Subject)
+	// personal rules never touch shared-mailbox mail: hiding it would auto-mark it read for every delegate
+	return len(rules) > 0 && !graph.IsShared(c.ID) && config.MatchAny(rules, convAddrs(c), c.Subject)
 }
 
 // applyRules drops hidden conversations. keepHidden inverts it, which is how the

@@ -545,16 +545,28 @@ func (c *Client) Untrash(ctx context.Context, convID string) error {
 }
 
 func (c *Client) Search(ctx context.Context, qs string, limit int) (provider.Page, error) {
+	return c.SearchPage(ctx, qs, "", limit)
+}
+
+// SearchPage resumes from a nextLink cursor. A page costs one request whatever
+// its size, so it is never made smaller than the 50 Search always used.
+func (c *Client) SearchPage(ctx context.Context, qs, cursor string, limit int) (provider.Page, error) {
 	q := url.Values{
 		"$search": {`"` + strings.ReplaceAll(qs, `"`, ``) + `"`},
-		"$top":    {fmt.Sprint(limit)},
+		"$top":    {fmt.Sprint(max(limit, 50))},
 		"$select": {listSelect},
 	}
 	var res struct {
 		Items []apiMessage `json:"value"`
 		Next  string       `json:"@odata.nextLink"`
 	}
-	if err := c.do(ctx, "GET", "/me/messages", q, nil, &res); err != nil {
+	var err error
+	if cursor != "" {
+		err = c.doAbs(ctx, "GET", cursor, nil, &res)
+	} else {
+		err = c.do(ctx, "GET", "/me/messages", q, nil, &res)
+	}
+	if err != nil {
 		return provider.Page{}, err
 	}
 	sort.SliceStable(res.Items, func(i, j int) bool { return res.Items[i].Received.After(res.Items[j].Received) })

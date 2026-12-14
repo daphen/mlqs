@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net"
 	"os"
 	"os/exec"
@@ -60,6 +61,42 @@ func (p *searchFake) Search(ctx context.Context, q string, _ int) (provider.Page
 	return provider.Page{Conversations: []provider.Conversation{fakeConv(p.account + "-" + q)}, NextCursor: "more"}, nil
 }
 
+// pagedFake pages 25 matches in cursor order (Gmail/Graph); its pages take 150ms
+// and record every (query, cursor, limit) asked for.
+type pagedFake struct{ *searchFake }
+
+func (p *pagedFake) SearchPage(ctx context.Context, q, cursor string, limit int) (provider.Page, error) {
+	p.mu.Lock()
+	if p.calls == nil {
+		p.calls = map[string]int{}
+	}
+	p.calls[fmt.Sprintf("%s@%s/%d", q, cursor, limit)]++
+	p.mu.Unlock()
+	select {
+	case <-ctx.Done():
+		p.mu.Lock()
+		p.canceled++
+		p.mu.Unlock()
+		return provider.Page{}, ctx.Err()
+	case <-time.After(150 * time.Millisecond):
+	}
+	if strings.Contains(q, "fail") && cursor != "" {
+		return provider.Page{}, errors.New("gmail: 500 backend error")
+	}
+	from := 0
+	fmt.Sscan(cursor, &from)
+	var page provider.Page
+	for i := from; i < min(from+limit, 25); i++ {
+		c := fakeConv(fmt.Sprintf("%s-%s-%02d", p.account, q, i))
+		c.Date = time.Unix(1_700_000_000-int64(i)*60, 0)
+		page.Conversations = append(page.Conversations, c)
+	}
+	if from+limit < 25 {
+		page.NextCursor = fmt.Sprint(from + limit)
+	}
+	return page, nil
+}
+
 func (p *searchFake) ListFolders(context.Context) ([]provider.Folder, error) {
 	return []provider.Folder{{ID: "INBOX", Name: "Inbox", Role: "inbox"}}, nil
 }
@@ -88,6 +125,9 @@ func searchDaemon(t *testing.T, accounts ...string) (*daemon, map[string]*search
 		if a != "ghost" { // configured but never authorized
 			fakes[a] = &searchFake{account: a}
 			d.providers[a] = fakes[a]
+			if strings.HasPrefix(a, "paged") {
+				d.providers[a] = &pagedFake{fakes[a]}
+			}
 		}
 	}
 	return d, fakes
@@ -195,6 +235,35 @@ func TestSearchOtherWindowsAndDisconnect(t *testing.T) {
 	}
 }
 
+func TestSearchPagesThroughTheCursor(t *testing.T) {
+	d, fakes := searchDaemon(t, "paged", "imap")
+	c := dialSearch(t, d)
+	var got []string
+	cursor := ""
+	for {
+		c.send(t, command{Type: "search", Account: "paged", Query: "q", ID: "3", Cursor: cursor})
+		e := c.next(t)
+		if e["id"] != "3" || e["query"] != "q" || e["account"] != "paged" {
+			t.Fatalf("page = %#v", e)
+		}
+		for _, it := range e["items"].([]any) {
+			got = append(got, it.(map[string]any)["id"].(string))
+		}
+		if cursor = e["next"].(string); cursor == "" {
+			break
+		}
+	}
+	want := map[string]int{"q@/10": 1, "q@10/10": 1, "q@20/10": 1}
+	if len(got) != 25 || got[0] != "paged-q-00" || got[24] != "paged-q-24" || fmt.Sprint(fakes["paged"].calls) != fmt.Sprint(want) {
+		t.Fatalf("rows=%d %v calls=%v", len(got), got, fakes["paged"].calls)
+	}
+	// Search-only (IMAP) answers whole; a cursor it can't resume must not reach the UI
+	c.send(t, command{Type: "search", Account: "imap", Query: "q", ID: "4"})
+	if e := c.next(t); e["next"] != "" || len(e["items"].([]any)) != 1 {
+		t.Fatalf("imap = %#v", e)
+	}
+}
+
 // TestSearchUI drives the real QML UI (public search field, keys, Backend) against
 // this daemon with delayed fake providers on an isolated socket.
 // Run: MLQS_UI_E2E=1 go test -run TestSearchUI
@@ -205,7 +274,8 @@ func TestSearchUI(t *testing.T) {
 	for _, sc := range []struct {
 		name     string
 		accounts []string
-	}{{"races", []string{"work", "home"}}, {"ghost", []string{"work", "ghost"}}, {"none", nil}} {
+	}{{"races", []string{"work", "home"}}, {"ghost", []string{"work", "ghost"}}, {"none", nil},
+		{"paging", []string{"pagedA", "pagedB", "imap"}}} {
 		t.Run(sc.name, func(t *testing.T) {
 			d, _ := searchDaemon(t, sc.accounts...)
 			tmp := t.TempDir()

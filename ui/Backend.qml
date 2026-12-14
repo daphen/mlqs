@@ -432,7 +432,10 @@ Singleton {
         // without a folder list the account's inbox is never requested, so its list failed too
         const noFolders = operation === "folders" && foldersByAccount[account] === undefined
         if ((operation !== expected && !noFolders) || !account) return false
-        if (operation === "search") searchFailed = true
+        if (operation === "search") {
+            searchFailed = true
+            const p = Object.assign({}, _pagingAccounts); delete p[account]; _pagingAccounts = p
+        }
         if (merged) {
             const errors = Object.assign({}, acctError); errors[account] = true; acctError = errors
             const paging = Object.assign({}, _pagingAccounts); delete paging[account]; _pagingAccounts = paging
@@ -528,18 +531,18 @@ Singleton {
     }
 
     function loadMore() {
-        // Threads and search results are whole answers, not pages: provider.Search
-        // takes no cursor, so there is nothing to ask for. Firing the folder request
-        // below with their sentinel id is what used to garble a long result list.
-        if (threadsView || searchView) return
-        if (unified) {
+        // Threads is a whole answer, not pages. Firing the folder request below with
+        // its sentinel id is what used to garble a long result list.
+        if (threadsView) return
+        if (unified || searchView) {
             // page every account that still has mail; each keeps its own cursor
             // (three unrelated formats server-side, so they can't be combined)
             for (const acct in cursorByAccount) {
                 if (cursorByAccount[acct] === "" || _pagingAccounts[acct]) continue
                 const p = Object.assign({}, _pagingAccounts); p[acct] = true; _pagingAccounts = p
-                send({ type: "conversations", account: acct,
-                       folder: _inboxIdFor(acct), cursor: cursorByAccount[acct] })
+                send(searchView
+                     ? { type: "search", account: acct, query: searchQuery, id: _searchId, cursor: cursorByAccount[acct] }
+                     : { type: "conversations", account: acct, folder: _inboxIdFor(acct), cursor: cursorByAccount[acct] })
             }
             return
         }
@@ -1024,7 +1027,7 @@ Singleton {
         currentFolderId = "__search"; currentFolderName = "search: " + q
         openConvId = ""; messages = []
         convsModel.clear(); nextCursor = ""; pendingCursor = ""
-        _convsByAccount = {}
+        _convsByAccount = {}; cursorByAccount = {}; _pagingAccounts = {}
         _searchId = String(++_searchSeq); searchFailed = false
         const accts = accountFilter === "" ? workspaces.map(w => w.id) : [accountFilter]
         for (const a of accts) send({ type: "search", account: a, query: q, id: _searchId })
@@ -1130,9 +1133,12 @@ Singleton {
                 if (!searchView || e.id !== _searchId) return
                 const sacct = e.account || ""
                 if (sacct === "") return
+                const spaging = !!_pagingAccounts[sacct]
                 const sm = Object.assign({}, _convsByAccount)
-                sm[sacct] = e.items || []
+                sm[sacct] = spaging ? (sm[sacct] || []).concat(e.items || []) : (e.items || [])
                 _convsByAccount = sm
+                const sk = Object.assign({}, cursorByAccount); sk[sacct] = e.next || ""; cursorByAccount = sk
+                if (spaging) { const sp = Object.assign({}, _pagingAccounts); delete sp[sacct]; _pagingAccounts = sp }
                 loadingConvs = !_mergedResultsComplete()
                 _rebuildMerged()
                 return

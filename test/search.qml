@@ -13,6 +13,7 @@ ShellRoot {
     property var failures: []
     property var toasts: []
     property bool sawB: false
+    property bool sawQ: false
     MlqsWindow { id: mlqs; width: 700; Item { TestEvent { id: input } } }
     Connections { target: Backend; function onToast(text) { test.toasts = test.toasts.concat([text]) } }
 
@@ -34,6 +35,9 @@ ShellRoot {
         for (let i = 0; i < Backend.convs.count; i++) out.push(Backend.convs.get(i).tid)
         return out.sort().join(",")
     }
+    function has(id) { return rows().split(",").indexOf(id) >= 0 }
+    function dupes() { return Backend.convs.count - new Set(rows().split(",")).size }
+    function paging() { return Object.keys(Backend._pagingAccounts).length > 0 }
     function key(k, mods) { input.keyClick(k, mods || Qt.NoModifier, 0) }
     function search(q) { field().forceActiveFocus(); field().text = q; key(Qt.Key_Return) }
     function idle() { return !Backend.loadingConvs }
@@ -74,6 +78,25 @@ ShellRoot {
           () => check(rows() === "" && emptyText().indexOf("failed") >= 0, "empty text '" + emptyText() + "'")),
         s("scoped search", () => search("slowA"), () => idle() && rows() !== "",
           () => check(rows() === "work-slowA", "rows " + rows()), 1100),
+    ] : scenario === "paging" ? [
+        s("boot", () => root().Window.window.requestActivate(),
+          () => root().Window.window.active && idle() && rows() === "imap-inbox,pagedA-inbox,pagedB-inbox", () => {}),
+        s("first pages paint", () => search("q"), () => idle() && rows() !== "",
+          () => check(has("pagedA-q-00") && has("pagedB-q-00") && has("imap-q"), "rows " + rows())),
+        s("fills the view unasked", () => {}, () => Backend.convs.count > 21 && !paging(),
+          () => check(dupes() === 0, "dupes " + dupes()), 600),
+        s("j pages to the end", () => {}, () => { key(Qt.Key_J); return Backend.convs.count === 51 && !paging() },
+          () => check(dupes() === 0 && has("pagedA-q-24") && has("pagedB-q-24"), "rows " + rows())),
+        s("stale pages dropped", () => { search("q"); test.sawQ = false },
+          () => { if (Backend.convs.count > 0 && !test.sawQ) { search("r"); test.sawQ = true } return test.sawQ && idle() && rows() !== "" },
+          () => check(Backend.convs.count >= 21 && rows().indexOf("-q") < 0, "rows " + rows()), 1500),
+        s("page failure keeps rows", () => { test.toasts = []; search("fail") },
+          () => idle() && Backend.convs.count === 20 && !paging(),
+          () => check(emptyText() === "" && test.toasts.some(t => t.indexOf("backend error") >= 0), "toasts " + test.toasts), 1000),
+        s("scoped page failure", () => { Backend.selectAccount("pagedA"); search("fail") },
+          () => idle() && Backend.convs.count === 10 && !paging(), () => {}, 1000),
+        s("scoped pages to the end", () => search("q"), () => { key(Qt.Key_J); return Backend.convs.count === 25 && !paging() },
+          () => check(dupes() === 0 && rows().indexOf("pagedB") < 0, "rows " + rows())),
     ] : scenario === "ghost" ? [
         s("boot with unauthorized account", () => {}, () => idle() && rows() === "work-inbox", () => {}),
         s("search all", () => search("slowA"), () => idle() && rows() !== "",

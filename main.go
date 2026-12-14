@@ -318,6 +318,10 @@ func (d *daemon) commandFailed(conn net.Conn, cmd command, err error) {
 		"id": cmd.ID, "text": fmt.Sprintf("mlqs %s: %v", cmd.Type, err)})
 }
 
+type searchPager interface {
+	SearchPage(ctx context.Context, q, cursor string, limit int) (provider.Page, error)
+}
+
 type searchKey struct {
 	conn    net.Conn
 	account string
@@ -1419,7 +1423,16 @@ func (d *daemon) handle(conn net.Conn, cmd command) {
 		d.sendTo(conn, map[string]any{"type": "contacts", "account": cmd.Account,
 			"query": cmd.Query, "items": items})
 	case "search":
-		pg, err := p.Search(ctx, cmd.Query, 50)
+		var pg provider.Page
+		var err error
+		if sp, ok := p.(searchPager); ok {
+			// Gmail pays per row before anything can be sent: small pages paint
+			// first, the UI pages the rest through the cursor
+			pg, err = sp.SearchPage(ctx, cmd.Query, cmd.Cursor, 10)
+		} else {
+			pg, err = p.Search(ctx, cmd.Query, 50)
+			pg.NextCursor = "" // Search can't resume one
+		}
 		if errors.Is(ctx.Err(), context.Canceled) {
 			return // superseded or its window closed: nobody is waiting
 		}

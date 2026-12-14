@@ -2,8 +2,10 @@ package graph
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
@@ -21,55 +23,59 @@ func jsonResponse(body string) *http.Response {
 	}
 }
 
-func TestAPICalTimeParsesPacificWindowsZone(t *testing.T) {
-	got := (apiCalTime{DateTime: "2026-07-01T13:00:00", TimeZone: "Pacific Standard Time"}).parse()
-	if want := "2026-07-01T20:00:00Z"; got.UTC().Format(time.RFC3339) != want {
-		t.Fatalf("parsed time = %s, want %s", got.UTC().Format(time.RFC3339), want)
+// fakeInviteGraph serves a conversation of n meeting-request messages that
+// all expand to `event`, and hands every calendarView query to views.
+func fakeInviteGraph(t *testing.T, n int, event string, views func(url.Values) string) (*Client, map[string]int) {
+	t.Helper()
+	calls := map[string]int{}
+	var list []string
+	for i := range n {
+		list = append(list, fmt.Sprintf(`{"@odata.type":"#microsoft.graph.eventMessageRequest",
+			"id":"message-%d","conversationId":"conversation-1","subject":"Meeting",
+			"receivedDateTime":"2026-08-19T11:4%d:14Z","hasAttachments":false,
+			"body":{"contentType":"html","content":"<p>Agenda</p>"}}`, i, i))
 	}
-}
-
-func TestGetConversationExpandsEventMessageAndCountsConflicts(t *testing.T) {
-	client := &Client{
+	return &Client{
 		wellKnown: map[string]string{},
 		hc: &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
 			switch {
 			case r.URL.Path == "/v1.0/me/messages" && r.URL.Query().Get("$filter") != "":
-				return jsonResponse(`{"value":[{
-					"@odata.type":"#microsoft.graph.eventMessageRequest",
-					"id":"message-1","conversationId":"conversation-1","subject":"Meeting",
-					"receivedDateTime":"2026-08-19T11:46:14Z","hasAttachments":false,
-					"body":{"contentType":"html","content":"<p>Agenda</p>"}
-				}]}`), nil
-			case r.URL.Path == "/v1.0/me/messages/message-1":
+				return jsonResponse(`{"value":[` + strings.Join(list, ",") + `]}`), nil
+			case strings.HasPrefix(r.URL.Path, "/v1.0/me/messages/message-"):
+				calls["expand"]++
 				if got := r.URL.Query().Get("$expand"); got != "microsoft.graph.eventMessage/event" {
 					t.Fatalf("unexpected expand: %q", got)
 				}
-				return jsonResponse(`{
-					"@odata.type":"#microsoft.graph.eventMessageRequest",
-					"meetingMessageType":"meetingRequest","responseRequested":true,
-					"event":{"id":"event-1","iCalUId":"invite-uid",
-						"start":{"dateTime":"2026-09-01T13:00:00","timeZone":"W. Europe Standard Time"},
-						"end":{"dateTime":"2026-09-01T14:30:00","timeZone":"W. Europe Standard Time"},
-						"location":{"displayName":"Room 9"},
-						"responseStatus":{"response":"notResponded"},"showAs":"tentative"
-					}
-				}`), nil
+				return jsonResponse(`{"@odata.type":"#microsoft.graph.eventMessageRequest",
+					"meetingMessageType":"meetingRequest","responseRequested":true,"event":` + event + `}`), nil
 			case r.URL.Path == "/v1.0/me/calendarView":
-				if got := r.URL.Query().Get("startDateTime"); got != "2026-09-01T11:00:00Z" {
-					t.Fatalf("conflict query start = %q, want Windows-zone time converted to UTC", got)
-				}
-				return jsonResponse(`{"value":[
-					{"id":"conflict-1","iCalUId":"other-uid","showAs":"busy"},
-					{"id":"event-1","iCalUId":"invite-uid","showAs":"tentative"},
-					{"id":"free-1","iCalUId":"free-uid","showAs":"free"},
-					{"id":"cancelled-1","iCalUId":"cancelled-uid","showAs":"busy","isCancelled":true}
-				]}`), nil
+				calls["calendarView"]++
+				return jsonResponse(views(r.URL.Query())), nil
 			default:
 				t.Fatalf("unexpected Graph request: %s?%s", r.URL.Path, r.URL.RawQuery)
 				return nil, nil
 			}
 		})},
-	}
+	}, calls
+}
+
+func TestGetConversationExpandsEventMessageAndCountsConflicts(t *testing.T) {
+	client, _ := fakeInviteGraph(t, 1, `{"id":"event-1","iCalUId":"invite-uid",
+		"start":{"dateTime":"2026-09-01T13:00:00","timeZone":"W. Europe Standard Time"},
+		"end":{"dateTime":"2026-09-01T14:30:00","timeZone":"W. Europe Standard Time"},
+		"location":{"displayName":"Room 9"},
+		"responseStatus":{"response":"notResponded"},"showAs":"tentative"}`,
+		func(q url.Values) string {
+			if got := q.Get("startDateTime"); got != "2026-09-01T11:00:00Z" {
+				t.Fatalf("conflict query start = %q, want Windows-zone time converted to UTC", got)
+			}
+			return `{"value":[
+				{"id":"conflict-1","iCalUId":"other-uid","showAs":"busy"},
+				{"id":"event-1","iCalUId":"invite-uid","showAs":"tentative"},
+				{"id":"free-1","iCalUId":"free-uid","showAs":"free"},
+				{"id":"cancelled-1","iCalUId":"cancelled-uid","showAs":"busy","isCancelled":true}
+			]}`
+		})
 
 	messages, err := client.GetConversation(context.Background(), "conversation-1")
 	if err != nil {
@@ -90,5 +96,34 @@ func TestGetConversationExpandsEventMessageAndCountsConflicts(t *testing.T) {
 	}
 	if meeting.ConflictCount != 1 {
 		t.Fatalf("conflicts = %d, want 1", meeting.ConflictCount)
+	}
+}
+
+// The expanded event keeps the organizer's Windows zone; every CLDR zone must
+// land on the right instant, not silently on UTC.
+func TestGetConversationConvertsOrganizerWindowsZones(t *testing.T) {
+	for zone, want := range map[string]string{
+		"Pacific Standard Time":        "2026-07-01T20:00:00Z",
+		"GMT Standard Time":            "2026-07-01T12:00:00Z",
+		"Romance Standard Time":        "2026-07-01T11:00:00Z",
+		"Central Europe Standard Time": "2026-07-01T11:00:00Z",
+		"FLE Standard Time":            "2026-07-01T10:00:00Z",
+		"Eastern Standard Time":        "2026-07-01T17:00:00Z",
+		"Central Standard Time":        "2026-07-01T18:00:00Z",
+		"India Standard Time":          "2026-07-01T07:30:00Z",
+		"UTC":                          "2026-07-01T13:00:00Z",
+	} {
+		var queried string
+		client, _ := fakeInviteGraph(t, 1, `{"id":"event-1",
+			"start":{"dateTime":"2026-07-01T13:00:00.0000000","timeZone":"`+zone+`"},
+			"end":{"dateTime":"2026-07-01T14:00:00.0000000","timeZone":"`+zone+`"}}`,
+			func(q url.Values) string { queried = q.Get("startDateTime"); return `{"value":[]}` })
+		messages, err := client.GetConversation(context.Background(), "conversation-1")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := messages[0].Meeting.Start.UTC().Format(time.RFC3339); got != want || queried != want {
+			t.Errorf("%s: start %s, conflict query %s, want %s", zone, got, queried, want)
+		}
 	}
 }

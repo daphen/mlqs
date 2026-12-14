@@ -705,20 +705,17 @@ type apiCalTime struct {
 	TimeZone string `json:"timeZone"`
 }
 
-var graphWindowsTimeZones = map[string]string{
-	"Pacific Standard Time":   "America/Los_Angeles",
-	"W. Europe Standard Time": "Europe/Berlin",
-}
-
 func (t apiCalTime) parse() time.Time {
 	loc := time.UTC
 	zone := t.TimeZone
-	if iana, ok := graphWindowsTimeZones[zone]; ok {
+	if iana, ok := windowsZones[zone]; ok {
 		zone = iana
 	}
 	if zone != "" && zone != "UTC" {
 		if l, err := time.LoadLocation(zone); err == nil {
 			loc = l
+		} else {
+			debuglog.API("graph time zone %q: %v, using UTC", t.TimeZone, err)
 		}
 	}
 	// Graph pads sub-second digits; trim to the second

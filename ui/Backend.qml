@@ -878,6 +878,10 @@ Singleton {
     }
     function showMeetingInCalendar(meeting, account) {
         if (!meeting) return
+        if (new Date(meeting.end || meeting.start).getTime() < Date.now()) {
+            toast("that meeting has passed — the calendar only shows what's ahead")
+            return
+        }
         // widen the span first so the refresh can actually reach the event —
         // past the month chip the span goes bespoke (no chip lights up)
         const start = new Date(meeting.start)

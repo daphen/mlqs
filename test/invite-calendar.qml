@@ -5,12 +5,15 @@ import "."
 
 // Invite → calendar → details through the real window: c and the chip jump to
 // the matching event (even with no RSVP), mail-only accounts are skipped, and
-// Enter/o open the in-app details instead of the browser.
+// Enter/o open the in-app details instead of the browser. Past
+// invites toast instead of jumping.
 ShellRoot {
     id: test
     property int phase: 0
     property var cal: null
     property var sent: []
+    property var toasts: []
+    Connections { target: Backend; function onToast(text) { test.toasts = test.toasts.concat([text]) } }
     MlqsWindow { id: mlqs; Item { TestEvent { id: input } } }
     function check(value, message) { if (!value) { Qt.quit(); throw new Error(message) } }
     function find(item, ok) {
@@ -93,16 +96,25 @@ ShellRoot {
                 input.keyClick(Qt.Key_C, Qt.NoModifier, 0)
             } else if (p === 11) {
                 test.check(test.sentOf("agenda").length === 1, "c ignored on a no-response-requested invite")
+                // a past meeting is outside the forward-only agenda: say so instead of a silent empty jump
+                test.open("past", { eventId: "ev-6", start: test.at(-30, 10), end: test.at(-30, 11), responseNeeded: false })
+            } else if (p === 12) {
+                test.sent = []; test.toasts = []
+                input.keyClick(Qt.Key_C, Qt.NoModifier, 0)
+            } else if (p === 13) {
+                test.check(test.sentOf("agenda").length === 0 && Backend.openConvId === "past",
+                    "c on a past invite left the conversation: " + JSON.stringify(test.sent))
+                test.check(test.toasts.some(t => t.indexOf("passed") >= 0), "no feedback for a past invite: " + test.toasts)
                 // only mail-only accounts: no agenda requests, and no endless loading
                 Backend.onEvent(JSON.stringify({ type: "workspaces", workspaces: [
                     { id: "spam", name: "spam", vendor: "imap", email: "s@example.test", calendar: false }] }))
                 test.sent = []
                 Backend.selectCalendar()
-            } else if (p === 12) {
+            } else if (p === 14) {
                 test.check(test.sentOf("agenda").length === 0 && test.sentOf("calendars").length === 0,
                     "mail-only account asked for a calendar: " + JSON.stringify(test.sent))
                 test.check(!Backend.loadingAgenda, "agenda stuck loading with no calendar accounts")
-                console.log("PASS: c/chip jump to the matching event (id or iCalUID, with or without RSVP), Enter/o show details, mail-only accounts skipped")
+                console.log("PASS: c/chip jump to the matching event (id or iCalUID, with or without RSVP), Enter/o show details, past invites refused, mail-only accounts skipped")
                 Qt.quit()
             }
         }

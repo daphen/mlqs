@@ -240,13 +240,15 @@ func (c *Client) ListFolders(ctx context.Context) ([]provider.Folder, error) {
 	for _, addr := range c.SharedMailboxes {
 		var f apiFolder
 		q := url.Values{"$select": {"id,totalItemCount"}}
-		if err := c.do(ctx, "GET", userBase(addr)+"/mailFolders/inbox", q, nil, &f); err != nil || f.ID == "" {
-			debuglog.API("graph shared mailbox %s: %v", addr, err)
-			continue
-		}
 		name := addr
 		if local, _, ok := strings.Cut(addr, "@"); ok && local != "" {
 			name = local
+		}
+		if err := c.do(ctx, "GET", userBase(addr)+"/mailFolders/inbox", q, nil, &f); err != nil || f.ID == "" {
+			debuglog.API("graph shared mailbox %s: %v", addr, err)
+			// keep the row: opening it lists /users/<addr>/mailFolders/inbox and toasts the real Graph error
+			f = apiFolder{ID: "inbox"}
+			name += " (unavailable)"
 		}
 		out = append(out, provider.Folder{ID: wrapID(addr, f.ID), Name: name, Role: "shared", Unread: 0, Total: f.Total})
 	}
@@ -513,13 +515,11 @@ func (c *Client) GetConversationMeta(ctx context.Context, id string) (provider.C
 	if len(msgs) == 0 {
 		return provider.Conversation{}, fmt.Errorf("conversation not found")
 	}
-	addr, _ := mailbox(id)
-	cvs := wrapConvs(addr, group(msgs))
+	cvs := group(msgs)
 	cv := cvs[0]
 	// the sync layer's inbox test is name-based ("Inbox"); Graph folder ids
-	// are opaque, so mark membership explicitly. Shared mailboxes are left
-	// out on purpose: their mail must never look like inbox mail (no notifications).
-	if inbox := c.folderID(ctx, "inbox"); inbox != "" && addr == "" {
+	// are opaque, so mark membership explicitly
+	if inbox := c.folderID(ctx, "inbox"); inbox != "" {
 		for _, f := range cv.FolderIDs {
 			if f == inbox {
 				cv.FolderIDs = append(cv.FolderIDs, "Inbox")

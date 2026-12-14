@@ -106,3 +106,51 @@ func TestPersonalRulesNeverMarkSharedMailRead(t *testing.T) {
 		t.Fatal("personal inbox auto-read no longer runs")
 	}
 }
+
+type sharedInviteProvider struct{ provider.Provider }
+
+func (sharedInviteProvider) GetConversation(context.Context, string) ([]provider.Message, error) {
+	return []provider.Message{{ID: "shared:support@example.test:M1",
+		Attachments: []provider.Attachment{{ID: "A1", Name: "invite.ics", MIME: "text/calendar"}}}}, nil
+}
+
+func (sharedInviteProvider) FetchAttachment(context.Context, string, string) ([]byte, error) {
+	return []byte("BEGIN:VCALENDAR\nBEGIN:VEVENT\nUID:same-meeting\nEND:VEVENT\nEND:VCALENDAR\n"), nil
+}
+
+type personalCalendar struct {
+	provider.CalendarProvider
+	rsvps []string
+}
+
+func (c *personalCalendar) FindByICalUID(_ context.Context, calID, uid string) (*provider.CalEvent, error) {
+	return &provider.CalEvent{ID: "my-copy-of-" + uid, CalID: calID}, nil
+}
+
+func (c *personalCalendar) RSVP(_ context.Context, calID, eventID, status string) error {
+	c.rsvps = append(c.rsvps, calID+"/"+eventID+"/"+status)
+	return nil
+}
+
+func TestSharedInviteRSVPLeavesPersonalCalendarAlone(t *testing.T) {
+	cal := &personalCalendar{}
+	d := &daemon{providers: map[string]provider.Provider{"work": sharedInviteProvider{}},
+		cals: map[string]provider.CalendarProvider{"work": cal}}
+	client, server := net.Pipe()
+	defer client.Close()
+	go func() {
+		d.handle(server, command{Type: "rsvpmail", Account: "work", Conv: "shared:support@example.test:C1",
+			ID: "shared:support@example.test:M1", Text: "accepted"})
+		server.Close()
+	}()
+	var ev map[string]any
+	if err := json.NewDecoder(client).Decode(&ev); err != nil {
+		t.Fatal(err)
+	}
+	if len(cal.rsvps) != 0 {
+		t.Fatalf("shared invite RSVPed the personal calendar: %v", cal.rsvps)
+	}
+	if ev["type"] != "toast" || !strings.Contains(ev["text"].(string), "shared mailbox") {
+		t.Fatalf("shared RSVP event = %#v", ev)
+	}
+}

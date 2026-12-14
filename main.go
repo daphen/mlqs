@@ -1488,6 +1488,11 @@ func (d *daemon) handle(conn net.Conn, cmd command) {
 			fail(fmt.Errorf("no calendar client"))
 			return
 		}
+		if graph.IsShared(cmd.Conv) {
+			// the UID would resolve on the user's own calendar, not the shared mailbox's
+			fail(fmt.Errorf("RSVP from a shared mailbox is not supported"))
+			return
+		}
 		msgs, err := p.GetConversation(ctx, cmd.Conv)
 		if err != nil {
 			fail(err)

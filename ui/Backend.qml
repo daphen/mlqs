@@ -893,7 +893,7 @@ Singleton {
     function refreshAgenda() {
         _agendaByAccount = {}
         eventsModel.clear()
-        loadingAgenda = true
+        loadingAgenda = workspaces.some(w => w.calendar !== false)
         for (const w of workspaces) {
             if (w.calendar === false) continue
             send({ type: "agenda", account: w.id, text: String(agendaDays) })

@@ -606,14 +606,17 @@ FloatingWindow {
             // NOT gated on win.capturing: that is true whenever cursorMode is
             // (see its definition), which is precisely the state this must survive.
             if (inConv && !ctrl && !win.gPending) {
+                const shifted = e.modifiers & Qt.ShiftModifier
+                // c also works on invites without RSVP (cancelled, no response requested)
+                const fm = conv.focusedMsg()
+                if (!shifted && e.key === Qt.Key_C && fm && fm.hasInvite && fm.meeting
+                        && (fm.meeting.eventId || fm.meeting.iCalUid)) {
+                    Backend.showMeetingInCalendar(fm.meeting, Backend.openConvAccount)
+                    e.accepted = true; return
+                }
                 const inv = conv.inviteMsg()
                 if (inv) {
-                    const shifted = e.modifiers & Qt.ShiftModifier
                     const eventId = inv.meeting ? inv.meeting.eventId : ""
-                    if (!shifted && e.key === Qt.Key_C && inv.meeting) {
-                        Backend.showMeetingInCalendar(inv.meeting, Backend.openConvAccount)
-                        e.accepted = true; return
-                    }
                     if (shifted && e.key === Qt.Key_Y) {
                         Backend.rsvpMail(inv.id, "accepted", eventId); e.accepted = true; return
                     }

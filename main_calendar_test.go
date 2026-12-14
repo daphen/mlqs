@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"net"
 	"testing"
 	"time"
 
@@ -41,5 +42,20 @@ func TestAccountsPayloadAdvertisesCalendarCapability(t *testing.T) {
 	}
 	if workspaces[1]["calendar"] != false {
 		t.Fatalf("spam calendar capability = %#v", workspaces[1]["calendar"])
+	}
+}
+
+// Older UIs still ask mail-only accounts; they get an empty answer, not an error.
+func TestMailOnlyAccountAnswersEmptyAgenda(t *testing.T) {
+	d := &daemon{cfg: &config.Config{}, conns: map[net.Conn]struct{}{},
+		providers: map[string]provider.Provider{"spam": expiredProvider{}}, cals: map[string]provider.CalendarProvider{}}
+	c := dialDaemon(t, d)
+	c.send(t, command{Type: "agenda", Account: "spam", Text: "7"})
+	if e := c.await(t, "agenda"); e["account"] != "spam" || len(e["events"].([]any)) != 0 {
+		t.Fatalf("agenda = %#v", e)
+	}
+	c.send(t, command{Type: "calendars", Account: "spam"})
+	if e := c.await(t, "calendars"); len(e["calendars"].([]any)) != 0 {
+		t.Fatalf("calendars = %#v", e)
 	}
 }

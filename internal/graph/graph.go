@@ -364,6 +364,7 @@ func (c *Client) GetConversation(ctx context.Context, id string) ([]provider.Mes
 		return nil, err
 	}
 	out := make([]provider.Message, 0, len(msgs))
+	conflicts := map[string]int{} // a rescheduling thread's requests share one event
 	for _, m := range msgs {
 		pm := provider.Message{
 			ID: m.ID, ConvID: m.ConversationID, Subject: m.Subject, Snippet: snippet(m.BodyPreview),
@@ -416,8 +417,11 @@ func (c *Client) GetConversation(ctx context.Context, id string) ([]provider.Mes
 				if meeting.JoinURL == "" {
 					meeting.JoinURL = ev.OnlineMeetingURL
 				}
-				if !ev.IsCancelled {
+				if n, ok := conflicts[ev.ID]; ok {
+					meeting.ConflictCount = n
+				} else if !ev.IsCancelled {
 					meeting.ConflictCount = c.conflictCount(ctx, *ev, meeting.Start, meeting.End)
+					conflicts[ev.ID] = meeting.ConflictCount
 				}
 				pm.Meeting = meeting
 			}

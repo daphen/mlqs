@@ -158,3 +158,22 @@ func TestGetConversationKeepsAllDayDates(t *testing.T) {
 		t.Fatalf("all-day meeting = %v %s..%s", m.AllDay, m.Start, m.End)
 	}
 }
+
+func TestGetConversationQueriesConflictsOncePerEvent(t *testing.T) {
+	client, calls := fakeInviteGraph(t, 3, `{"id":"event-1",
+		"start":{"dateTime":"2026-09-01T13:00:00","timeZone":"UTC"},
+		"end":{"dateTime":"2026-09-01T14:00:00","timeZone":"UTC"}}`,
+		func(url.Values) string { return `{"value":[{"id":"other","showAs":"busy"}]}` })
+	messages, err := client.GetConversation(context.Background(), "conversation-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, m := range messages {
+		if m.Meeting == nil || m.Meeting.ConflictCount != 1 {
+			t.Fatalf("meeting = %#v, want 1 conflict", m.Meeting)
+		}
+	}
+	if calls["expand"] != 3 || calls["calendarView"] != 1 {
+		t.Fatalf("calls = %v, want 3 expands and 1 calendarView", calls)
+	}
+}
